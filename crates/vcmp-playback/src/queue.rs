@@ -1,5 +1,10 @@
-//! The play queue: a context (the album, playlist or list the user started) plus a
-//! manual Up next list that always plays first, in order.
+//! The play queue: a context (the album, playlist or list the user started), a
+//! manual Up next list that always plays first, in order, and a Later list that plays
+//! once the context reaches its end ("Add to end of queue").
+//!
+//! The context's end is where it runs out, the end of the repeat cycle playing, or
+//! under true shuffle the end of a pass: as many picks as the context holds, counted
+//! from `pass_start`.
 //!
 //! The context keeps its original order in `context`; `order` lists context indices
 //! in play order, which is where shuffle lives. `order[..cursor]` has been played or
@@ -12,7 +17,7 @@ use std::fmt;
 
 use fastrand::Rng;
 
-use crate::shuffle::{Groups, spread};
+use crate::shuffle::{self, Groups, spread};
 use crate::track::QueueEntry;
 
 /// How the context is ordered.
@@ -27,6 +32,10 @@ pub enum ShuffleMode {
     /// A permutation per cycle (each track once), keeping the same artist and the
     /// same album out of adjacent slots where possible.
     LessRepeats,
+    /// A cycle plays every album of the context once, the albums in random order and
+    /// each album's tracks in the order the context lists them. The app starts it for
+    /// one context ("Shuffle albums"); it is not one of the Settings kinds.
+    Albums,
 }
 
 /// What happens at the end of a track or of the context.
@@ -51,6 +60,14 @@ pub enum Advance {
     Skipped,
 }
 
+/// A track added to the end of the queue, with the app's key for where it was added
+/// from ("album:42", ...), reported as [`Queue::current_origin`] while it plays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaterEntry {
+    pub entry: QueueEntry,
+    pub origin: Option<String>,
+}
+
 /// Where a track in the queue came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QueueSlot {
@@ -58,6 +75,8 @@ pub enum QueueSlot {
     Context(usize),
     /// A track that was taken from Up next.
     UpNext(QueueEntry),
+    /// A track that was taken from the Later list.
+    Later(LaterEntry),
 }
 
 /// Everything needed to rebuild a [`Queue`], for keeping it across restarts.
@@ -73,6 +92,10 @@ pub struct QueueSnapshot {
     pub current: Option<QueueSlot>,
     pub history: Vec<QueueSlot>,
     pub up_next: Vec<QueueEntry>,
+    pub later: Vec<LaterEntry>,
+    /// Where the true-shuffle pass playing started, in `order`; below 0 once the
+    /// positions it counted from were dropped.
+    pub pass_start: i64,
     pub shuffle: ShuffleMode,
     pub repeat: RepeatMode,
 }
@@ -94,9 +117,17 @@ impl std::error::Error for InvalidSnapshot {}
 pub struct QueueView {
     pub current: Option<QueueEntry>,
     pub up_next: Vec<QueueEntry>,
-    /// Context tracks after the current one, in play order, at most
-    /// [`QueueView::LIMIT`] of them.
+    /// Context tracks after the current one, in play order. While the Later list is
+    /// empty, at most [`QueueView::LIMIT`] of them; otherwise those that play before
+    /// it, at most [`QueueView::LIMIT`], with the rest counted in `upcoming_more`.
     pub upcoming: Vec<QueueEntry>,
+    /// Context tracks that play before the Later list but are not in `upcoming`.
+    pub upcoming_more: usize,
+    /// The Later list, in full.
+    pub later: Vec<LaterEntry>,
+    /// Context tracks after the Later list, when the context goes on (repeat, true
+    /// shuffle), filling what `upcoming` left of [`QueueView::LIMIT`].
+    pub then: Vec<QueueEntry>,
     /// How many tracks the context holds. With repeat on, or shuffle drawing at
     /// random, `upcoming` goes on past them.
     pub context_len: usize,
@@ -127,6 +158,11 @@ pub struct Queue {
     /// the cycle playing ends the context however many cycles were shown ahead.
     cycle_starts: Vec<usize>,
     up_next: VecDeque<QueueEntry>,
+    later: VecDeque<LaterEntry>,
+    /// Where the true-shuffle pass playing started, in `order`; passes end every
+    /// `context.len()` positions after it. Below 0 once the positions it counted from
+    /// were dropped (`compact`).
+    pass_start: i64,
     current: Option<QueueSlot>,
     history: VecDeque<QueueSlot>,
     shuffle: ShuffleMode,
@@ -159,6 +195,8 @@ impl Queue {
             cursor: 0,
             cycle_starts: Vec::new(),
             up_next: VecDeque::new(),
+            later: VecDeque::new(),
+            pass_start: 0,
             current: None,
             history: VecDeque::new(),
             shuffle: ShuffleMode::Off,
@@ -179,17 +217,22 @@ impl Queue {
         self.origin.as_deref()
     }
 
-    /// The context's origin while its own track is current; `None` while a track
-    /// taken from Up next is, or nothing is.
+    /// Where the current track comes from: the context's origin for its own track, a
+    /// Later entry's own origin; `None` for a track taken from Up next, or nothing.
     pub fn current_origin(&self) -> Option<&str> {
-        match self.current {
+        match &self.current {
             Some(QueueSlot::Context(_)) => self.origin(),
+            Some(QueueSlot::Later(later)) => later.origin.as_deref(),
             _ => None,
         }
     }
 
     pub fn up_next(&self) -> impl ExactSizeIterator<Item = &QueueEntry> {
         self.up_next.iter()
+    }
+
+    pub fn later(&self) -> impl ExactSizeIterator<Item = &LaterEntry> {
+        self.later.iter()
     }
 
     pub fn shuffle(&self) -> ShuffleMode {
@@ -205,10 +248,24 @@ impl Queue {
         !self.history.is_empty()
     }
 
+    /// [`set_context`](Self::set_context) in shuffle `mode`, without reordering the
+    /// context being replaced first.
+    pub fn set_context_with_shuffle(
+        &mut self,
+        entries: Vec<QueueEntry>,
+        origin: Option<String>,
+        start: Option<usize>,
+        mode: ShuffleMode,
+    ) -> Option<&QueueEntry> {
+        self.shuffle = mode;
+        self.set_context(entries, origin, start)
+    }
+
     /// Replaces the context and makes `start` (an index into `entries`) current, or
     /// the first track in play order when `start` is `None` or out of range.
     ///
-    /// Up next is kept and plays after the new current track. History is cleared.
+    /// Up next is kept and plays after the new current track, and the Later list
+    /// after the new context. History is cleared.
     pub fn set_context(
         &mut self,
         entries: Vec<QueueEntry>,
@@ -220,6 +277,7 @@ impl Queue {
         self.origin = origin;
         self.order.clear();
         self.cursor = 0;
+        self.pass_start = 0;
         self.cycle_starts.clear();
         self.history.clear();
         self.current = None;
@@ -247,6 +305,16 @@ impl Queue {
                 None => {
                     let all: Vec<usize> = (0..n).collect();
                     self.order = spread(&all, &self.groups, None, &mut self.rng);
+                }
+            },
+            ShuffleMode::Albums => match start {
+                Some(first) => {
+                    self.order.push(first);
+                    self.extend_albums_after(first);
+                }
+                None => {
+                    let all: Vec<usize> = (0..n).collect();
+                    self.order = shuffle::albums(&all, &self.groups, &mut self.rng);
                 }
             },
         }
@@ -286,8 +354,41 @@ impl Queue {
         self.up_next.clear();
     }
 
-    /// Moves to the next track: Up next first, then the context. Returns the new
-    /// current track, or `None` when the queue has run out.
+    /// Appends tracks to the Later list, which plays once the context reaches its
+    /// end. `origin` is the app's key for where they were added from.
+    pub fn add_to_end(
+        &mut self,
+        entries: impl IntoIterator<Item = QueueEntry>,
+        origin: Option<String>,
+    ) {
+        self.later
+            .extend(entries.into_iter().map(|entry| LaterEntry {
+                entry,
+                origin: origin.clone(),
+            }));
+    }
+
+    pub fn remove_later(&mut self, index: usize) -> Option<LaterEntry> {
+        self.later.remove(index)
+    }
+
+    /// Moves a Later entry; out-of-range indices are ignored.
+    pub fn move_later(&mut self, from: usize, to: usize) {
+        if from < self.later.len()
+            && to < self.later.len()
+            && let Some(entry) = self.later.remove(from)
+        {
+            self.later.insert(to, entry);
+        }
+    }
+
+    pub fn clear_later(&mut self) {
+        self.later.clear();
+    }
+
+    /// Moves to the next track: Up next first, then the context, with the Later list
+    /// at the context's end. Returns the new current track, or `None` when the queue
+    /// has run out.
     pub fn advance(&mut self, why: Advance) -> Option<&QueueEntry> {
         if why == Advance::Ended && self.repeat == RepeatMode::One && self.current.is_some() {
             return self.current();
@@ -300,6 +401,8 @@ impl Queue {
         }
         if let Some(entry) = self.up_next.pop_front() {
             self.current = Some(QueueSlot::UpNext(entry));
+        } else if let Some(later) = self.later_due() {
+            self.current = Some(QueueSlot::Later(later));
         } else if self.context_has(self.cursor) {
             self.current = Some(QueueSlot::Context(self.cursor));
             self.cursor += 1;
@@ -317,6 +420,9 @@ impl Queue {
         if !self.up_next.is_empty() {
             return self.up_next.front();
         }
+        if !self.later.is_empty() && self.at_context_end(self.cursor) {
+            return self.later.front().map(|later| &later.entry);
+        }
         if self.context_has(self.cursor) {
             return Some(&self.context[self.order[self.cursor]]);
         }
@@ -331,7 +437,7 @@ impl Queue {
         if self.repeat == RepeatMode::One && self.current.is_some() {
             return false;
         }
-        if self.up_next.pop_front().is_some() {
+        if self.up_next.pop_front().is_some() || self.later_due().is_some() {
             return true;
         }
         if !self.context_has(self.cursor) {
@@ -342,14 +448,15 @@ impl Queue {
     }
 
     /// Goes back to the previously played track. The track left behind returns to
-    /// where it came from: the front of Up next, or the front of the context's
-    /// upcoming tracks. Up next still plays first, so going back over a mix of both
+    /// where it came from: the front of Up next, of the Later list, or of the
+    /// context's upcoming tracks. Up next still plays first, so going back over a mix of both
     /// and forward again plays the Up next tracks earlier. `None` when there is no
     /// history; the caller then restarts the current track instead.
     pub fn previous(&mut self) -> Option<&QueueEntry> {
         let past = self.history.pop_back()?;
         match self.current.take() {
             Some(QueueSlot::UpNext(entry)) => self.up_next.push_front(entry),
+            Some(QueueSlot::Later(later)) => self.later.push_front(later),
             Some(QueueSlot::Context(position)) => self.cursor = position,
             None => {}
         }
@@ -365,18 +472,32 @@ impl Queue {
         }
         self.order.truncate(self.cursor);
         self.cycle_starts.clear();
+        self.pass_start = self.cursor as i64;
         self.extend_cycle();
         self.advance(Advance::Skipped)
     }
 
-    /// Jumps to an entry of the upcoming list, counted over Up next followed by
-    /// [`QueueView::upcoming`]. The entries before it are dropped without becoming
-    /// history.
+    /// Jumps to an entry of the upcoming list, counted over [`QueueView::up_next`],
+    /// [`QueueView::upcoming`], [`QueueView::later`] and [`QueueView::then`] in that
+    /// order. The entries before it are dropped without becoming history, the context
+    /// tracks counted in [`QueueView::upcoming_more`] with them.
     pub fn skip_to(&mut self, index: usize) -> Option<&QueueEntry> {
-        for _ in 0..index {
-            if self.up_next.pop_front().is_some() {
-                continue;
+        let mut rest = index;
+        let from_up_next = rest.min(self.up_next.len());
+        self.up_next.drain(..from_up_next);
+        rest -= from_up_next;
+        if rest > 0 && !self.later.is_empty() {
+            let before = self.context_before_later();
+            let shown = before.min(QueueView::LIMIT);
+            if rest >= shown {
+                self.cursor += before;
+                rest -= shown;
+                let from_later = rest.min(self.later.len());
+                self.later.drain(..from_later);
+                rest -= from_later;
             }
+        }
+        for _ in 0..rest {
             if !self.context_has(self.cursor) {
                 break;
             }
@@ -400,15 +521,38 @@ impl Queue {
                 let last = current.or_else(|| self.cursor.checked_sub(1).map(|p| self.order[p]));
                 self.order.extend(last.map_or(0, |i| i + 1)..n);
             }
-            // Drawn lazily, one pick at a time.
-            ShuffleMode::True => {}
+            // Drawn lazily, one pick at a time; the first pass starts here.
+            ShuffleMode::True => self.pass_start = self.cursor as i64,
             // A new cycle of everything except the current track.
             ShuffleMode::LessRepeats => {
                 let rest: Vec<usize> = (0..n).filter(|&i| Some(i) != current).collect();
                 let cycle = spread(&rest, &self.groups, current, &mut self.rng);
                 self.order.extend(cycle);
             }
+            // The rest of the current album, then the other albums.
+            ShuffleMode::Albums => match current {
+                Some(current) => self.extend_albums_after(current),
+                None => {
+                    let all: Vec<usize> = (0..n).collect();
+                    let cycle = shuffle::albums(&all, &self.groups, &mut self.rng);
+                    self.order.extend(cycle);
+                }
+            },
         }
+    }
+
+    /// Appends the tracks of `first`'s album that the context lists after it, then
+    /// every other album in random order: the rest of a cycle that began at `first`.
+    fn extend_albums_after(&mut self, first: usize) {
+        let n = self.context.len();
+        let groups = &self.groups;
+        let rest_of_album = (first + 1..n).filter(|&i| shuffle::same_album(groups, i, first));
+        self.order.extend(rest_of_album);
+        let others: Vec<usize> = (0..n)
+            .filter(|&i| !shuffle::same_album(groups, i, first))
+            .collect();
+        let cycle = shuffle::albums(&others, groups, &mut self.rng);
+        self.order.extend(cycle);
     }
 
     pub fn set_repeat(&mut self, mode: RepeatMode) {
@@ -421,18 +565,38 @@ impl Queue {
         }
     }
 
-    /// The current track, Up next and the next context tracks.
+    /// The current track, Up next, the next context tracks and the Later list.
     pub fn view(&mut self) -> QueueView {
         let mut upcoming = Vec::new();
+        let mut upcoming_more = 0;
+        let mut then = Vec::new();
         let mut position = self.cursor;
-        while upcoming.len() < QueueView::LIMIT && self.context_has(position) {
-            upcoming.push(self.context[self.order[position]].clone());
-            position += 1;
+        if self.later.is_empty() {
+            while upcoming.len() < QueueView::LIMIT && self.context_has(position) {
+                upcoming.push(self.context[self.order[position]].clone());
+                position += 1;
+            }
+        } else {
+            while !self.at_context_end(position) && self.context_has(position) {
+                if upcoming.len() < QueueView::LIMIT {
+                    upcoming.push(self.context[self.order[position]].clone());
+                } else {
+                    upcoming_more += 1;
+                }
+                position += 1;
+            }
+            while upcoming.len() + then.len() < QueueView::LIMIT && self.context_has(position) {
+                then.push(self.context[self.order[position]].clone());
+                position += 1;
+            }
         }
         QueueView {
             current: self.current().cloned(),
             up_next: self.up_next.iter().cloned().collect(),
             upcoming,
+            upcoming_more,
+            later: self.later.iter().cloned().collect(),
+            then,
             context_len: self.context.len(),
             origin: self.origin.clone(),
             shuffle: self.shuffle,
@@ -450,6 +614,8 @@ impl Queue {
             current: self.current.clone(),
             history: self.history.iter().cloned().collect(),
             up_next: self.up_next.iter().cloned().collect(),
+            later: self.later.iter().cloned().collect(),
+            pass_start: self.pass_start,
             shuffle: self.shuffle,
             repeat: self.repeat,
         }
@@ -464,15 +630,18 @@ impl Queue {
             current,
             history,
             up_next,
+            later,
+            pass_start,
             shuffle,
             repeat,
         } = snapshot;
         let valid_slot = |slot: &QueueSlot, below: usize| match slot {
             QueueSlot::Context(position) => *position < below,
-            QueueSlot::UpNext(_) => true,
+            QueueSlot::UpNext(_) | QueueSlot::Later(_) => true,
         };
         let valid = order.iter().all(|&i| i < context.len())
             && cursor <= order.len()
+            && pass_start <= order.len() as i64
             && current.as_ref().is_none_or(|slot| valid_slot(slot, cursor))
             && history.iter().all(|slot| valid_slot(slot, cursor));
         if !valid {
@@ -487,6 +656,8 @@ impl Queue {
         queue.current = current;
         queue.history = history.into();
         queue.up_next = up_next.into();
+        queue.later = later.into();
+        queue.pass_start = pass_start;
         queue.shuffle = shuffle;
         queue.repeat = repeat;
         Ok(queue)
@@ -496,6 +667,7 @@ impl Queue {
         match slot {
             QueueSlot::Context(position) => &self.context[self.order[*position]],
             QueueSlot::UpNext(entry) => entry,
+            QueueSlot::Later(later) => &later.entry,
         }
     }
 
@@ -504,6 +676,39 @@ impl Queue {
             .iter()
             .copied()
             .find(|&from| from >= self.cursor)
+    }
+
+    /// Takes the front of the Later list when its turn has come: Up next is empty
+    /// and the context is at its end.
+    fn later_due(&mut self) -> Option<LaterEntry> {
+        if self.later.is_empty() || !self.up_next.is_empty() || !self.at_context_end(self.cursor) {
+            return None;
+        }
+        self.later.pop_front()
+    }
+
+    /// Whether the context reaches its end before `order[position]`: it has no track
+    /// there, a repeat cycle starts there, or a true-shuffle pass ended. The Later list
+    /// plays at that point.
+    fn at_context_end(&self, position: usize) -> bool {
+        let n = self.context.len();
+        if n == 0 {
+            return true;
+        }
+        if self.shuffle == ShuffleMode::True {
+            let played = position as i64 - self.pass_start;
+            return played > 0 && (played as u64).is_multiple_of(n as u64);
+        }
+        position >= self.order.len() || self.cycle_starts.contains(&position)
+    }
+
+    /// How many context tracks play before the Later list.
+    fn context_before_later(&mut self) -> usize {
+        let mut position = self.cursor;
+        while !self.at_context_end(position) && self.context_has(position) {
+            position += 1;
+        }
+        position - self.cursor
     }
 
     fn current_context_index(&self) -> Option<usize> {
@@ -553,6 +758,11 @@ impl Queue {
                 let cycle = spread(&all, &self.groups, previous, &mut self.rng);
                 self.order.extend(cycle);
             }
+            ShuffleMode::Albums => {
+                let all: Vec<usize> = (0..n).collect();
+                let cycle = shuffle::albums(&all, &self.groups, &mut self.rng);
+                self.order.extend(cycle);
+            }
         }
     }
 
@@ -565,7 +775,7 @@ impl Queue {
             .chain(&self.current)
             .filter_map(|slot| match slot {
                 QueueSlot::Context(position) => Some(*position),
-                QueueSlot::UpNext(_) => None,
+                QueueSlot::UpNext(_) | QueueSlot::Later(_) => None,
             })
             .min()
             .unwrap_or(self.cursor)
@@ -575,6 +785,7 @@ impl Queue {
         }
         self.order.drain(..referenced);
         self.cursor -= referenced;
+        self.pass_start -= referenced as i64;
         self.cycle_starts.retain(|&from| from >= referenced);
         for from in &mut self.cycle_starts {
             *from -= referenced;

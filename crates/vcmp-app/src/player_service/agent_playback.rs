@@ -10,7 +10,7 @@ use std::time::Duration;
 use slint::ComponentHandle;
 use vcmp_integrations::media_controls::Control as MediaControl;
 use vcmp_library::Track;
-use vcmp_mcp::{Context, Control, Options, OutputDevices, Play, Playback, Status};
+use vcmp_mcp::{Context, Control, Later, Options, OutputDevices, Play, Playback, QueueAt, Status};
 use vcmp_playback::{Command, PlaybackError, QueueEntry};
 
 use super::{PlayerService, SLEEP_END_OF_TRACK, entry};
@@ -80,8 +80,8 @@ impl Playback for AppPlayback {
         Self::on_ui_settled(move |service| service.agent_play(play))
     }
 
-    fn queue(&self, tracks: Vec<Track>, next: bool) -> Result<(), String> {
-        Self::on_ui_settled(move |service| service.agent_queue(&tracks, next))
+    fn queue(&self, tracks: Vec<Track>, at: QueueAt, from: Context) -> Result<(), String> {
+        Self::on_ui_settled(move |service| service.agent_queue(&tracks, at, &from))
     }
 
     fn control(&self, control: Control) -> Result<(), String> {
@@ -168,35 +168,49 @@ impl PlayerService {
             entries,
             origin: Some(origin(&play.context)),
             start: play.start,
+            shuffle: Some(self.saved_shuffle_mode()),
         });
         Ok(())
     }
 
-    /// Puts tracks an agent chose into Up next: at its front (`next`) or its end.
-    pub fn agent_queue(&self, tracks: &[Track], next: bool) -> Result<(), String> {
+    /// Queues tracks an agent chose: at the front of Up next, at its end, or at the
+    /// end of the queue, named after `from` there.
+    pub fn agent_queue(&self, tracks: &[Track], at: QueueAt, from: &Context) -> Result<(), String> {
         let entries: Vec<QueueEntry> = tracks.iter().filter_map(entry).collect();
         if entries.is_empty() {
             return Err("there is nothing to queue".into());
         }
-        self.player.send(if next {
-            Command::PlayNext(entries)
-        } else {
-            Command::AddToQueue(entries)
+        self.player.send(match at {
+            QueueAt::Next => Command::PlayNext(entries),
+            QueueAt::End => Command::AddToQueue(entries),
+            QueueAt::Last => Command::AddToEnd {
+                entries,
+                origin: Some(origin(from)),
+            },
         });
         Ok(())
     }
 
-    /// Presses a player button for an agent, or changes Up next. Positions are
-    /// checked against the queue as the panel shows it.
+    /// Presses a player button for an agent, or changes Up next or the Later list.
+    /// Positions are checked against the queue as the panel shows it.
     pub fn agent_control(&self, control: Control) -> Result<(), String> {
         let view = self.queue_view.borrow().clone();
         let up_next = view.up_next.len();
-        let in_up_next = |position: usize| {
+        let later_from = up_next + view.upcoming.len();
+        let later_to = later_from + view.later.len();
+        // Which part an entry is in, and its place there.
+        let editable = |position: usize| {
             if position < up_next {
-                Ok(position)
-            } else {
+                Ok(Part::UpNext(position))
+            } else if (later_from..later_to).contains(&position) {
+                Ok(Part::Later(position - later_from))
+            } else if view.later.is_empty() {
                 Err(format!(
                     "Up next has {up_next} entries, from position 0; get_now_playing lists them"
+                ))
+            } else {
+                Err(format!(
+                    "only Up next (positions 0 to {up_next}, not included) and later (positions {later_from} to {later_to}, not included) can be changed; get_now_playing lists them"
                 ))
             }
         };
@@ -224,7 +238,7 @@ impl PlayerService {
             }
             Control::Raise => self.media_control(MediaControl::Raise),
             Control::SkipTo(position) => {
-                let entries = up_next + view.upcoming.len();
+                let entries = later_to;
                 if position >= entries {
                     return Err(format!(
                         "the queue lists {entries} entries after the current track, from position 0; get_now_playing lists them"
@@ -232,17 +246,25 @@ impl PlayerService {
                 }
                 self.player.send(Command::SkipTo(position));
             }
-            Control::RemoveFromUpNext(position) => {
-                self.player
-                    .send(Command::RemoveFromUpNext(in_up_next(position)?));
-            }
-            Control::MoveInUpNext { from, to } => {
-                self.player.send(Command::MoveInUpNext {
-                    from: in_up_next(from)?,
-                    to: in_up_next(to)?,
-                });
-            }
+            Control::Remove(position) => self.player.send(match editable(position)? {
+                Part::UpNext(index) => Command::RemoveFromUpNext(index),
+                Part::Later(index) => Command::RemoveFromLater(index),
+            }),
+            Control::Move { from, to } => match (editable(from)?, editable(to)?) {
+                (Part::UpNext(from), Part::UpNext(to)) => {
+                    self.player.send(Command::MoveInUpNext { from, to });
+                }
+                (Part::Later(from), Part::Later(to)) => {
+                    self.player.send(Command::MoveInLater { from, to });
+                }
+                _ => {
+                    return Err(
+                        "an entry moves within Up next or within later, not between them".into(),
+                    );
+                }
+            },
             Control::ClearUpNext => self.player.send(Command::ClearUpNext),
+            Control::ClearLater => self.player.send(Command::ClearLater),
         }
         Ok(())
     }
@@ -335,6 +357,7 @@ impl PlayerService {
                 ShuffleKind::FewerRepeats => vcmp_mcp::ShuffleKind::FewerRepeats,
                 ShuffleKind::TrueRandom => vcmp_mcp::ShuffleKind::TrueRandom,
             },
+            album_shuffle: state.get_album_shuffle(),
             repeat: match state.get_repeat() {
                 Repeat::Off => vcmp_mcp::Repeat::Off,
                 Repeat::All => vcmp_mcp::Repeat::All,
@@ -351,6 +374,15 @@ impl PlayerService {
             context: view.origin.as_deref().and_then(context),
             up_next: view.up_next.iter().map(path).collect(),
             upcoming: view.upcoming.iter().map(path).collect(),
+            upcoming_more: view.upcoming_more,
+            later: view
+                .later
+                .iter()
+                .map(|later| Later {
+                    path: path(&later.entry),
+                    from: later.origin.as_deref().and_then(context),
+                })
+                .collect(),
             context_len: view.context_len,
         })
     }
@@ -368,6 +400,12 @@ impl PlayerService {
             fallback,
         }
     }
+}
+
+/// Where an entry an agent changes is: Up next or the Later list, by its place there.
+enum Part {
+    UpNext(usize),
+    Later(usize),
 }
 
 /// The queue's origin key for a context, as the window's own play buttons set it.
@@ -396,6 +434,6 @@ fn context(origin: &str) -> Option<Context> {
         Origin::Folder(path) => Context::Folder(path),
         Origin::Search => Context::Search,
         Origin::Songs => Context::Songs,
-        Origin::Favourites => return None,
+        Origin::Favourites | Origin::Albums | Origin::Artists => return None,
     })
 }

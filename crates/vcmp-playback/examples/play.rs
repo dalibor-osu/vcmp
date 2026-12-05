@@ -102,6 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         entries,
         origin: None,
         start: None,
+        shuffle: None,
     });
     if let Some(start) = start_at {
         player.send(Command::Seek(Duration::from_secs_f64(start)));

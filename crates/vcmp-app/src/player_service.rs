@@ -45,6 +45,7 @@ pub use agent_playback::AppPlayback;
 pub use lyrics::{LyricsReader, LyricsSearch, SETTING_LYRICS_ONLINE, ThreadReader};
 
 use crate::albums::initial;
+use crate::confirm;
 use crate::favourites;
 use crate::library_view::{LibraryView, format_duration};
 use crate::moving_pictures::{self, Picture};
@@ -53,8 +54,8 @@ use crate::playlists::PlaylistKey;
 use crate::saved_queue;
 use crate::selection::{self, Selectable};
 use crate::{
-    AppWindow, PlayState, PlayerProblem, PlayerState, QueueRow, QueueSource, Repeat, ScrobbleMark,
-    Shuffle, ShuffleKind, SleepTimer,
+    AlbumShuffle, AppWindow, Collection, LaterRow, PlayState, PlayerProblem, PlayerState, QueueAt,
+    QueueRow, QueueSource, Repeat, ScrobbleMark, Shuffle, ShuffleKind, SleepTimer,
 };
 
 pub const SETTING_VOLUME: &str = "playback.volume";
@@ -402,6 +403,14 @@ impl PlayerService {
                 }
             }
         });
+        state.on_shuffle_albums({
+            let weak = weak.clone();
+            move |from| {
+                if let Some(service) = weak.upgrade() {
+                    service.shuffle_albums(from);
+                }
+            }
+        });
         state.on_set_repeat({
             let weak = weak.clone();
             move |repeat| {
@@ -436,27 +445,66 @@ impl PlayerService {
         });
         state.on_queue_upcoming({
             let weak = weak.clone();
-            move |index, next| {
+            move |index, at| {
                 let Some(service) = weak.upgrade() else {
                     return;
                 };
-                let entry = usize::try_from(index)
-                    .ok()
-                    .and_then(|index| service.queue_view.borrow().upcoming.get(index).cloned());
-                if let Some(entry) = entry {
-                    service.player.send(if next {
-                        Command::PlayNext(vec![entry])
-                    } else {
-                        Command::AddToQueue(vec![entry])
-                    });
+                let found = usize::try_from(index).ok().and_then(|index| {
+                    let view = service.queue_view.borrow();
+                    let entry = view.upcoming.iter().chain(&view.then).nth(index).cloned()?;
+                    Some((entry, view.origin.clone()))
+                });
+                if let Some((entry, origin)) = found {
+                    service.send_to_queue(vec![entry], at, origin);
                 }
             }
         });
+        state.on_queue_later({
+            let weak = weak.clone();
+            move |index, at| {
+                let Some(service) = weak.upgrade() else {
+                    return;
+                };
+                let found = usize::try_from(index)
+                    .ok()
+                    .and_then(|index| service.queue_view.borrow().later.get(index).cloned());
+                if let Some(later) = found {
+                    service.send_to_queue(vec![later.entry], at, later.origin);
+                }
+            }
+        });
+        state.on_remove_from_later({
+            let weak = weak.clone();
+            move |index| {
+                if let (Some(service), Ok(index)) = (weak.upgrade(), usize::try_from(index)) {
+                    service.player.send(Command::RemoveFromLater(index));
+                }
+            }
+        });
+        state.on_move_in_later({
+            let weak = weak.clone();
+            move |from, to| {
+                if let (Some(service), Ok(from), Ok(to)) =
+                    (weak.upgrade(), usize::try_from(from), usize::try_from(to))
+                {
+                    service.player.send(Command::MoveInLater { from, to });
+                }
+            }
+        });
+        state.on_clear_later(with(|service| service.player.send(Command::ClearLater)));
         state.on_queue_album({
             let weak = weak.clone();
-            move |album, next| {
+            move |album, at| {
                 if let Some(service) = weak.upgrade() {
-                    service.queue_album(AlbumId(i64::from(album)), next);
+                    service.queue_album(AlbumId(i64::from(album)), at);
+                }
+            }
+        });
+        state.on_queue_collection({
+            let weak = weak.clone();
+            move |collection, at| {
+                if let Some(service) = weak.upgrade() {
+                    service.queue_collection(&collection, at);
                 }
             }
         });
@@ -518,9 +566,9 @@ impl PlayerService {
         });
         window.on_queue_artist_appearance({
             let weak = weak.clone();
-            move |index, next| {
+            move |index, at| {
                 if let Some(service) = weak.upgrade() {
-                    service.queue_artist_appearance(index, next);
+                    service.queue_artist_appearance(index, at);
                 }
             }
         });
@@ -534,12 +582,13 @@ impl PlayerService {
         });
         window.on_queue_search_track({
             let weak = weak.clone();
-            move |index, next| {
+            move |index, at| {
                 if let Some(service) = weak.upgrade()
                     && let Some(window) = service.window.upgrade()
                 {
                     let tracks = service.view.found_tracks();
-                    service.queue_chosen(&window.get_search_tracks(), index, &tracks, next);
+                    let rows = window.get_search_tracks();
+                    service.queue_chosen(&rows, index, &tracks, at, Some(Origin::Search));
                 }
             }
         });
@@ -553,12 +602,18 @@ impl PlayerService {
         });
         window.on_queue_song({
             let weak = weak.clone();
-            move |index, next| {
+            move |index, at| {
                 if let Some(service) = weak.upgrade()
                     && let Some(window) = service.window.upgrade()
                 {
                     let tracks = service.view.songs();
-                    service.queue_chosen(&window.get_songs(), index, &tracks, next);
+                    service.queue_chosen(
+                        &window.get_songs(),
+                        index,
+                        &tracks,
+                        at,
+                        Some(Origin::Songs),
+                    );
                 }
             }
         });
@@ -572,20 +627,24 @@ impl PlayerService {
         });
         window.on_queue_folder_file({
             let weak = weak.clone();
-            move |index, next| {
+            move |index, at| {
                 if let Some(service) = weak.upgrade()
                     && let Some(window) = service.window.upgrade()
                 {
-                    let files = service.view.folders().files();
-                    service.queue_chosen(&window.get_folder_files(), index, &files, next);
+                    let folders = service.view.folders();
+                    let origin = folders
+                        .folder()
+                        .map(|folder| Origin::Folder(folder.to_path_buf()));
+                    let rows = window.get_folder_files();
+                    service.queue_chosen(&rows, index, &folders.files(), at, origin);
                 }
             }
         });
         window.on_queue_album_track({
             let weak = weak.clone();
-            move |index, next| {
+            move |index, at| {
                 if let Some(service) = weak.upgrade() {
-                    service.queue_album_track(index, next);
+                    service.queue_album_track(index, at);
                 }
             }
         });
@@ -599,9 +658,9 @@ impl PlayerService {
         });
         window.on_queue_playlist_track({
             let weak = weak.clone();
-            move |index, next| {
+            move |index, at| {
                 if let Some(service) = weak.upgrade() {
-                    service.queue_playlist_track(index, next);
+                    service.queue_playlist_track(index, at);
                 }
             }
         });
@@ -615,9 +674,9 @@ impl PlayerService {
         });
         window.on_queue_label_track({
             let weak = weak.clone();
-            move |index, next| {
+            move |index, at| {
                 if let Some(service) = weak.upgrade() {
-                    service.queue_label_track(index, next);
+                    service.queue_label_track(index, at);
                 }
             }
         });
@@ -734,7 +793,7 @@ impl PlayerService {
         };
         match saved_queue::decode(&text) {
             Ok(snapshot) if snapshot.queue.current.is_some() => {
-                self.player.send(Command::Restore(snapshot));
+                self.player.send(Command::Restore(Box::new(snapshot)));
             }
             Ok(_) => {}
             Err(error) => log::warn!("the saved queue could not be read: {error}"),
@@ -754,6 +813,35 @@ impl PlayerService {
             start,
             shuffle,
         );
+    }
+
+    /// Plays albums in random order, each album's tracks in disc and track order:
+    /// the open artist's own albums, the albums the Albums page shows, or the own
+    /// albums of the artists the Artists page shows. Only this context plays in album
+    /// shuffle; the saved shuffle switch and kind stay as they are.
+    pub fn shuffle_albums(&self, from: AlbumShuffle) {
+        let (tracks, origin) = match from {
+            AlbumShuffle::Artist => {
+                let Some(artist) = self.view.shown_artist() else {
+                    return;
+                };
+                let mut tracks = artist.tracks;
+                tracks.truncate(artist.appearances_from);
+                (tracks, Origin::Artist(artist.artist.id))
+            }
+            AlbumShuffle::Albums => (self.view.shown_albums_tracks(), Origin::Albums),
+            AlbumShuffle::Artists => (self.view.shown_artists_album_tracks(), Origin::Artists),
+        };
+        let entries: Vec<QueueEntry> = tracks.iter().filter_map(entry).collect();
+        if entries.is_empty() {
+            return;
+        }
+        self.player.send(Command::PlayContext {
+            entries,
+            origin: Some(origin.key()),
+            start: None,
+            shuffle: Some(ShuffleMode::Albums),
+        });
     }
 
     /// Plays the tracks the search found, from track `start`.
@@ -803,9 +891,9 @@ impl PlayerService {
         self.play_context(&tracks, Some(origin), first, shuffle);
     }
 
-    /// Puts entry `index` of the open playlist (or the selected entries, when it is one
-    /// of them) into Up next; entries whose file is gone are left out.
-    pub fn queue_playlist_track(&self, index: i32, next: bool) {
+    /// Queues entry `index` of the open playlist (or the selected entries, when it is
+    /// one of them); entries whose file is gone are left out.
+    pub fn queue_playlist_track(&self, index: i32, at: QueueAt) {
         let (Some(window), Some(playlist)) = (self.window.upgrade(), self.view.playlists().shown())
         else {
             return;
@@ -815,7 +903,17 @@ impl PlayerService {
             .into_iter()
             .map(|entry| entry.track)
             .collect();
-        self.queue_chosen(&window.get_playlist_tracks(), index, &tracks, next);
+        let origin = match playlist.key {
+            PlaylistKey::Favourites => Origin::Favourites,
+            PlaylistKey::Playlist(id) => Origin::Playlist(id),
+        };
+        self.queue_chosen(
+            &window.get_playlist_tracks(),
+            index,
+            &tracks,
+            at,
+            Some(origin),
+        );
     }
 
     /// Plays the open label's tracks from track `start` (-1: from the first), or
@@ -828,25 +926,27 @@ impl PlayerService {
         self.play_context(&label.tracks, Some(Origin::Label(label.id)), start, shuffle);
     }
 
-    /// Puts track `index` of the open label (or the selected tracks, when it is one
-    /// of them) into Up next.
-    pub fn queue_label_track(&self, index: i32, next: bool) {
+    /// Queues track `index` of the open label (or the selected tracks, when it is one
+    /// of them).
+    pub fn queue_label_track(&self, index: i32, at: QueueAt) {
         let (Some(window), Some(label)) = (self.window.upgrade(), self.view.labels().shown())
         else {
             return;
         };
-        self.queue_chosen(&window.get_label_tracks(), index, &label.tracks, next);
+        let origin = Some(Origin::Label(label.id));
+        self.queue_chosen(&window.get_label_tracks(), index, &label.tracks, at, origin);
     }
 
-    /// Puts the tracks a list's menu acts on into Up next, at its front (`next`) or
-    /// its end: the list's selected tracks when row `index` is one of them, or else
-    /// that track. `tracks` are the list's tracks in its rows' order.
+    /// Queues the tracks a list's menu acts on: the list's selected tracks when row
+    /// `index` is one of them, or else that track. `tracks` are the list's tracks in
+    /// its rows' order; `origin` is the list's, as its play button would give it.
     fn queue_chosen<T: Selectable>(
         &self,
         rows: &ModelRc<T>,
         index: i32,
         tracks: &[Track],
-        next: bool,
+        at: QueueAt,
+        origin: Option<Origin>,
     ) {
         let Ok(index) = usize::try_from(index) else {
             return;
@@ -857,13 +957,12 @@ impl PlayerService {
             .filter(|track| track.available)
             .filter_map(entry)
             .collect();
-        self.send_to_up_next(entries, next);
+        self.send_to_queue(entries, at, origin.map(|origin| origin.key()));
     }
 
-    /// Puts every track of `album` into Up next, at its front (`next`) or its end, in
-    /// the album page's order; tracks whose file is gone are left out. For an album
-    /// card's menu.
-    pub fn queue_album(&self, album: AlbumId, next: bool) {
+    /// Queues every track of `album` in the album page's order; tracks whose file is
+    /// gone are left out. For an album card's menu.
+    pub fn queue_album(&self, album: AlbumId, at: QueueAt) {
         let tracks = match self.library.album_tracks(album) {
             Ok(tracks) => tracks,
             Err(error) => {
@@ -876,18 +975,52 @@ impl PlayerService {
             .filter(|track| track.available)
             .filter_map(entry)
             .collect();
-        self.send_to_up_next(entries, next);
+        self.send_to_queue(entries, at, Some(Origin::Album(album).key()));
     }
 
-    fn send_to_up_next(&self, entries: Vec<QueueEntry>, next: bool) {
+    /// Puts tracks at the front of Up next, at its end, or into the Later list with
+    /// `origin`, the key of where they were chosen; Up next keeps no origin.
+    /// More than [`confirm::BIG_CHANGE`] tracks ask first.
+    fn send_to_queue(&self, entries: Vec<QueueEntry>, at: QueueAt, origin: Option<String>) {
         if entries.is_empty() {
             return;
         }
-        self.player.send(if next {
-            Command::PlayNext(entries)
-        } else {
-            Command::AddToQueue(entries)
-        });
+        let count = entries.len();
+        let command = match at {
+            QueueAt::Next => Command::PlayNext(entries),
+            QueueAt::End => Command::AddToQueue(entries),
+            QueueAt::Last => Command::AddToEnd { entries, origin },
+        };
+        match self.window.upgrade() {
+            Some(window) if count > confirm::BIG_CHANGE => {
+                let count = i32::try_from(count).unwrap_or(i32::MAX);
+                confirm::ask(
+                    &window,
+                    |ask| ask.invoke_ask_queue(count, at),
+                    move || {
+                        if let Some(service) = SERVICE.with(|current| current.borrow().upgrade()) {
+                            service.player.send(command);
+                        }
+                    },
+                );
+            }
+            _ => self.player.send(command),
+        }
+    }
+
+    /// Queues every track of a collection in its page's order, from a menu for the
+    /// collection as a whole; tracks whose file is gone are left out.
+    pub fn queue_collection(&self, collection: &Collection, at: QueueAt) {
+        let Some(found) = self.view.collection_tracks(collection) else {
+            return;
+        };
+        let entries: Vec<QueueEntry> = found
+            .tracks
+            .iter()
+            .filter(|track| track.available)
+            .filter_map(entry)
+            .collect();
+        self.send_to_queue(entries, at, Some(found.origin.key()));
     }
 
     /// Plays every song in the Songs page's order, from song `start`.
@@ -896,24 +1029,27 @@ impl PlayerService {
         self.play_context(&songs, Some(Origin::Songs), Some(start), false);
     }
 
-    /// Puts appearance `index` of the open artist (or the selected appearances) into
-    /// Up next.
-    pub fn queue_artist_appearance(&self, index: i32, next: bool) {
+    /// Queues appearance `index` of the open artist (or the selected appearances).
+    pub fn queue_artist_appearance(&self, index: i32, at: QueueAt) {
         let (Some(window), Some(artist)) = (self.window.upgrade(), self.view.shown_artist()) else {
             return;
         };
         let appearances = &artist.tracks[artist.appearances_from..];
-        self.queue_chosen(&window.get_artist_appearances(), index, appearances, next);
+        let origin = Some(Origin::Artist(artist.artist.id));
+        let rows = window.get_artist_appearances();
+        self.queue_chosen(&rows, index, appearances, at, origin);
     }
 
-    /// Puts track `index` of the open album (or its selected tracks) into Up next: at
-    /// its front, or its end.
-    pub fn queue_album_track(&self, index: i32, next: bool) {
+    /// Queues track `index` of the open album (or its selected tracks).
+    pub fn queue_album_track(&self, index: i32, at: QueueAt) {
         let (Some(window), Some(album)) = (self.window.upgrade(), self.view.shown_album()) else {
             return;
         };
         match self.library.album_tracks(album.id) {
-            Ok(tracks) => self.queue_chosen(&window.get_album_tracks(), index, &tracks, next),
+            Ok(tracks) => {
+                let origin = Some(Origin::Album(album.id));
+                self.queue_chosen(&window.get_album_tracks(), index, &tracks, at, origin);
+            }
             Err(error) => log::error!("could not read the tracks of {:?}: {error}", album.title),
         }
     }
@@ -1055,10 +1191,30 @@ impl PlayerService {
         };
         state.set_up_next(rows(&view.up_next));
         state.set_upcoming(rows(&view.upcoming));
+        state.set_upcoming_more(i32::try_from(view.upcoming_more).unwrap_or(i32::MAX));
+        state.set_then(rows(&view.then));
+        let mut later = Vec::with_capacity(view.later.len());
+        let mut names: HashMap<Option<&str>, (SharedString, QueueSource)> = HashMap::new();
+        for (index, entry) in view.later.iter().enumerate() {
+            let origin = entry.origin.as_deref();
+            let (name, source) = names
+                .entry(origin)
+                .or_insert_with(|| self.origin_name(origin.and_then(Origin::from_key).as_ref()))
+                .clone();
+            later.push(LaterRow {
+                entry: self.queue_row(&entry.entry),
+                heading: index == 0 || view.later[index - 1].origin.as_deref() != origin,
+                source,
+                name,
+            });
+        }
+        state.set_later(ModelRc::new(VecModel::from(later)));
         let next = view
             .up_next
             .first()
             .or(view.upcoming.first())
+            .or(view.later.first().map(|later| &later.entry))
+            .or(view.then.first())
             .map(|entry| self.queue_row(entry));
         state.set_next_title(
             next.as_ref()
@@ -1067,7 +1223,16 @@ impl PlayerService {
         );
         state.set_next_artist(next.map(|row| row.artist).unwrap_or_default());
         let origin = view.origin.as_deref().and_then(Origin::from_key);
-        let name = match &origin {
+        let (name, source) = self.origin_name(origin.as_ref());
+        state.set_queue_origin(name);
+        state.set_queue_source(source);
+    }
+
+    /// What the queue panel calls tracks from `origin`: a name (an album's title, a
+    /// playlist's name, ...) for most, a source of its own for search, Songs and the
+    /// favourites, which the panel names itself.
+    fn origin_name(&self, origin: Option<&Origin>) -> (SharedString, QueueSource) {
+        let name = match origin {
             Some(Origin::Album(id)) => self
                 .library
                 .album(*id)
@@ -1097,15 +1262,24 @@ impl PlayerService {
                 .ok()
                 .flatten()
                 .map(|label| label.name),
-            Some(Origin::Search | Origin::Songs | Origin::Favourites) | None => None,
+            Some(
+                Origin::Search
+                | Origin::Songs
+                | Origin::Favourites
+                | Origin::Albums
+                | Origin::Artists,
+            )
+            | None => None,
         };
-        state.set_queue_origin(name.unwrap_or_default().into());
-        state.set_queue_source(match origin {
+        let source = match origin {
             Some(Origin::Search) => QueueSource::Search,
             Some(Origin::Songs) => QueueSource::Songs,
             Some(Origin::Favourites) => QueueSource::Favourites,
+            Some(Origin::Albums) => QueueSource::Albums,
+            Some(Origin::Artists) => QueueSource::Artists,
             _ => QueueSource::Named,
-        });
+        };
+        (name.unwrap_or_default().into(), source)
     }
 
     fn queue_row(&self, entry: &QueueEntry) -> QueueRow {
@@ -1214,7 +1388,7 @@ impl PlayerService {
             return;
         };
         let state = window.global::<PlayerState>();
-        for model in [state.get_up_next(), state.get_upcoming()] {
+        for model in [state.get_up_next(), state.get_upcoming(), state.get_then()] {
             for index in 0..model.row_count() {
                 if let Some(mut row) = model.row_data(index)
                     && row.album_id == album.0 as i32
@@ -1223,6 +1397,16 @@ impl PlayerService {
                     row.has_cover = true;
                     model.set_row_data(index, row);
                 }
+            }
+        }
+        let later = state.get_later();
+        for index in 0..later.row_count() {
+            if let Some(mut row) = later.row_data(index)
+                && row.entry.album_id == album.0 as i32
+            {
+                row.entry.cover = cover.clone();
+                row.entry.has_cover = true;
+                later.set_row_data(index, row);
             }
         }
     }
@@ -1318,9 +1502,13 @@ impl PlayerService {
         };
         let state = window.global::<PlayerState>();
         self.queue_covers.borrow_mut().remove(&album);
-        let queued = [state.get_up_next(), state.get_upcoming()]
+        let queued = [state.get_up_next(), state.get_upcoming(), state.get_then()]
             .iter()
-            .any(|rows| rows.iter().any(|row| row.album_id == album.0 as i32));
+            .any(|rows| rows.iter().any(|row| row.album_id == album.0 as i32))
+            || state
+                .get_later()
+                .iter()
+                .any(|row| row.entry.album_id == album.0 as i32);
         if queued {
             let _ = self.queue_cover(album);
         }
@@ -1395,6 +1583,7 @@ impl PlayerService {
             entries,
             origin: origin.map(|origin| origin.key()),
             start: if shuffle { None } else { start },
+            shuffle: Some(self.saved_shuffle_mode()),
         });
     }
 
@@ -1453,6 +1642,7 @@ impl PlayerService {
                 } else {
                     Shuffle::On
                 });
+                state.set_album_shuffle(queue.shuffle == ShuffleMode::Albums);
                 state.set_repeat(match queue.repeat {
                     RepeatMode::Off => Repeat::Off,
                     RepeatMode::All => Repeat::All,
@@ -1977,6 +2167,20 @@ impl PlayerService {
         self.update_media();
     }
 
+    /// The mode a context plays in unless "Shuffle albums" started it: the saved
+    /// shuffle switch and the kind chosen in Settings. While albums are shuffled the
+    /// toggle shows on, so the switch is read from the settings, not the toggle.
+    fn saved_shuffle_mode(&self) -> ShuffleMode {
+        let on = self.setting(SETTING_SHUFFLE).as_deref() == Some("on");
+        let kind = self
+            .window
+            .upgrade()
+            .map_or(ShuffleKind::FewerRepeats, |window| {
+                window.global::<PlayerState>().get_shuffle_kind()
+            });
+        shuffle_mode(if on { Shuffle::On } else { Shuffle::Off }, kind)
+    }
+
     fn set_shuffle(&self, shuffle: Shuffle) {
         let Some(window) = self.window.upgrade() else {
             return;
@@ -1999,7 +2203,8 @@ impl PlayerService {
         };
         let state = window.global::<PlayerState>();
         state.set_shuffle_kind(kind);
-        if state.get_shuffle() == Shuffle::On {
+        // Album shuffle keeps playing; the kind applies from the next context.
+        if state.get_shuffle() == Shuffle::On && !state.get_album_shuffle() {
             self.player
                 .send(Command::SetShuffle(shuffle_mode(Shuffle::On, kind)));
         }

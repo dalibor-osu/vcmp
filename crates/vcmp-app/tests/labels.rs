@@ -414,6 +414,7 @@ fn a_labels_page_plays_its_tracks_as_a_context_of_its_own() {
         entries,
         origin,
         start,
+        ..
     }) = sent.last()
     else {
         panic!("nothing played: {sent:?}");

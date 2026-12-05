@@ -12,6 +12,11 @@ export enum ShuffleKind { true-random, fewer-repeats }
 
 export enum Repeat { off, all, one }
 
+// Where "Shuffle albums" was chosen: the open artist's page (their own albums), the
+// Albums page (the albums its grid shows) or the Artists page (the own albums of the
+// artists its grid shows).
+export enum AlbumShuffle { artist, albums, artists }
+
 // The sleep timer: off, stopping after the current track, or counting down
 // `sleep-minutes` before it stops after the track playing then.
 export enum SleepTimer { off, end-of-track, timed }
@@ -25,12 +30,29 @@ export enum PlayerProblem { none, no-output, track-failed, tags-not-written, eng
 export enum ScrobbleMark { none, counting, scrobbled }
 
 // What the queue's context is: an album or artist (named in `queue-origin`), the
-// tracks a search found, every song, or the favourites.
-export enum QueueSource { named, search, songs, favourites }
+// tracks a search found, every song, the favourites, or the albums or artists'
+// albums shuffled from the Albums or Artists page.
+export enum QueueSource { named, search, songs, favourites, albums, artists }
 
 // What covers the pages above the player bar: nothing, the now playing view or the
 // lyrics view, one at a time.
 export enum Overlay { none, now-playing, lyrics }
+
+// Where a queue action puts tracks: the front of Up next ("Play next"), its end
+// ("Add to queue"), or the Later list after the context ("Add to end of queue").
+export enum QueueAt { next, end, last }
+
+// What kind of collection a menu queues or likes as a whole.
+export enum CollectionKind { album, artist, playlist, favourites, label, folder }
+
+// A collection a menu acts on: an album, artist, playlist or label by its library
+// id, a folder by its row in the folder browser's list. On a collection's own page
+// (the artist, playlist and label pages' menus) the id is -1: the one open there.
+// The Favourites playlist needs no id.
+export struct Collection {
+    kind: CollectionKind,
+    id: int,
+}
 
 // One track in the queue panel.
 export struct QueueRow {
@@ -47,6 +69,15 @@ export struct QueueRow {
     track-id: int,
     // The track is among the favourites; the queue has no hearts, its menu says.
     liked: bool,
+}
+
+// One track of the Later list in the queue panel. `heading` marks the first of a run
+// added from one place, named by `source` and `name` as the context is.
+export struct LaterRow {
+    entry: QueueRow,
+    heading: bool,
+    source: QueueSource,
+    name: string,
 }
 
 export global PlayerState {
@@ -117,6 +148,9 @@ export global PlayerState {
     in property <bool> muted;
     in property <Shuffle> shuffle;
     in property <ShuffleKind> shuffle-kind: ShuffleKind.fewer-repeats;
+    // The context plays its albums in random order ("Shuffle albums"); `shuffle` is
+    // on meanwhile.
+    in property <bool> album-shuffle;
     in property <Repeat> repeat;
     in property <SleepTimer> sleep-timer;
     // Minutes left while the timer counts down, rounded up.
@@ -129,10 +163,15 @@ export global PlayerState {
     in property <PlayerProblem> problem;
     in property <string> problem-detail;
 
-    // The queue panel: Up next (played first), then what follows from the context,
-    // in play order. `queue-origin` names the context, such as its album title.
+    // The queue panel, in play order: Up next (played first), the context tracks
+    // before the Later list (`upcoming`, with `upcoming-more` not listed), the Later
+    // list, and the context tracks after it (`then`, when the context goes on).
+    // `queue-origin` names the context, such as its album title.
     in property <[QueueRow]> up-next;
     in property <[QueueRow]> upcoming;
+    in property <int> upcoming-more;
+    in property <[LaterRow]> later;
+    in property <[QueueRow]> then;
     in property <string> queue-origin;
     in property <QueueSource> queue-source;
 
@@ -154,19 +193,28 @@ export global PlayerState {
     callback toggle-mute();
     callback set-shuffle(Shuffle);
     callback set-shuffle-kind(ShuffleKind);
+    // Plays albums in random order, each album's tracks in their order.
+    callback shuffle-albums(AlbumShuffle);
     callback set-repeat(Repeat);
     // Minutes to count down, -1 to stop after the current track, 0 to turn it off.
     callback set-sleep-timer(int);
     callback set-discord(bool);
-    // Plays a queue panel entry, counted over Up next followed by the context tracks.
+    // Plays a queue panel entry, counted over `up-next`, `upcoming`, `later` and
+    // `then` in that order.
     callback play-queue-entry(int);
     callback remove-from-up-next(int);
-    // Puts a context track (by its place among them) into Up next: at its front
-    // (`next`), or at its end.
-    callback queue-upcoming(int, bool);
-    // Puts every track of an album (by its id) into Up next: at its front (`next`),
-    // or at its end. From an album card's menu.
-    callback queue-album(int, bool);
+    // Queues a Later track (by its place in `later`) into Up next.
+    callback queue-later(int, QueueAt);
+    callback remove-from-later(int);
+    callback move-in-later(int, int);
+    callback clear-later();
+    // Queues a context track (by its place among them, `upcoming` then `then`).
+    callback queue-upcoming(int, QueueAt);
+    // Queues every track of an album (by its id). From an album card's menu.
+    callback queue-album(int, QueueAt);
+    // Queues every track of a collection, in its page's order. More than 500
+    // tracks ask first (`Confirmation`).
+    callback queue-collection(Collection, QueueAt);
     callback move-in-up-next(int, int);
     callback clear-up-next();
     // An index into `output-devices`, or -1 for the system default.

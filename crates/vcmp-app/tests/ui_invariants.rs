@@ -318,8 +318,8 @@ fn wrapped_text_asks_for_its_own_height() {
     );
 }
 
-/// Every menu for tracks or an album (one that plays them next or adds them to a
-/// playlist) has the favourites entry, the keyboard's way to like where no heart is
+/// Every menu for tracks or a whole collection (one that plays them next or adds
+/// them to a playlist) has the favourites entry, the keyboard's way to like where no heart is
 /// drawn (or a heart is no tab stop).
 #[test]
 fn every_track_and_album_menu_offers_favourites() {
@@ -356,9 +356,10 @@ fn every_track_and_album_menu_offers_favourites() {
         "track or album menus without the favourites entry:\n{}",
         missing.join("\n")
     );
-    // The track lists, the songs table, the queue, now playing, the album page and
-    // the two album grids: a sign the search above still finds them.
-    assert!(menus >= 7, "found only {menus} track and album menus");
+    // The track lists, the songs table, the queue, now playing, the album page, the
+    // two card grids, the folder and label lists, and the artist, playlist and label
+    // pages: a sign the search above still finds them.
+    assert!(menus >= 12, "found only {menus} track and collection menus");
 }
 
 /// The Library check only finds; it never writes, moves or removes a music file

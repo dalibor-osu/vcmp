@@ -15,7 +15,7 @@
 //!     QueueEntry::new(TrackRef::local("/music/album/01.flac")),
 //!     QueueEntry::new(TrackRef::local("/music/album/02.flac")),
 //! ];
-//! player.send(Command::PlayContext { entries: album, origin: None, start: None });
+//! player.send(Command::PlayContext { entries: album, origin: None, start: None, shuffle: None });
 //! for event in events {
 //!     if let Event::TrackChanged(Some(now)) = event {
 //!         println!("now playing {}", now.entry.track.id);
@@ -48,7 +48,8 @@ pub use player::{
     RESTART_THRESHOLD,
 };
 pub use queue::{
-    Advance, InvalidSnapshot, Queue, QueueSlot, QueueSnapshot, QueueView, RepeatMode, ShuffleMode,
+    Advance, InvalidSnapshot, LaterEntry, Queue, QueueSlot, QueueSnapshot, QueueView, RepeatMode,
+    ShuffleMode,
 };
 pub use ring::Renderer;
 pub use source::{AudioChunk, AudioFormat, Sources, TrackSource, TrackStream};

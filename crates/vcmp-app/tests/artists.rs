@@ -14,9 +14,9 @@ use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, Model, SharedString};
 use vcmp_app::library_view::LibraryView;
 use vcmp_app::player_service::{PlayerControl, PlayerService};
-use vcmp_app::{AppWindow, Page};
+use vcmp_app::{AppWindow, Page, QueueAt};
 use vcmp_library::Library;
-use vcmp_playback::Command;
+use vcmp_playback::{Command, ShuffleMode};
 
 #[derive(Clone, Default)]
 struct Recorder(Rc<RefCell<Vec<Command>>>);
@@ -146,6 +146,7 @@ impl App {
                     entries,
                     origin,
                     start,
+                    ..
                 } => Some((
                     entries.iter().map(|e| e.track.id.to_string()).collect(),
                     origin.clone(),
@@ -258,11 +259,82 @@ fn playing_an_artist_plays_albums_then_appearances() {
     );
 
     app.sent.0.borrow_mut().clear();
-    app.window.invoke_queue_artist_appearance(0, true);
+    app.window.invoke_queue_artist_appearance(0, QueueAt::Next);
     assert!(matches!(
         app.sent.0.borrow().as_slice(),
         [Command::PlayNext(entries)] if *entries[0].track.id == *app.path("m1.flac")
     ));
+}
+
+impl App {
+    /// The last context sent: its files, origin and shuffle mode.
+    fn last_played(&self) -> (Vec<String>, Option<String>, Option<ShuffleMode>) {
+        self.sent
+            .0
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|command| match command {
+                Command::PlayContext {
+                    entries,
+                    origin,
+                    shuffle,
+                    ..
+                } => Some((
+                    entries.iter().map(|e| e.track.id.to_string()).collect(),
+                    origin.clone(),
+                    *shuffle,
+                )),
+                _ => None,
+            })
+            .expect("a PlayContext was sent")
+    }
+}
+
+#[test]
+fn shuffle_albums_plays_the_artists_own_albums_for_this_context_only() {
+    let app = start();
+    find(&app.window, AccessibleRole::Button, "Singer, 1 album").invoke_accessible_default_action();
+    find(
+        &app.window,
+        AccessibleRole::Button,
+        "Shuffle the albums of Singer",
+    )
+    .invoke_accessible_default_action();
+    let (paths, origin, shuffle) = app.last_played();
+    assert_eq!(
+        paths,
+        [app.path("s1.flac"), app.path("s2.flac")],
+        "their own albums, without the appearances"
+    );
+    assert!(origin.is_some_and(|origin| origin.starts_with("artist:")));
+    assert_eq!(shuffle, Some(ShuffleMode::Albums));
+    assert_eq!(
+        app.library.setting("playback.shuffle").unwrap(),
+        None,
+        "the saved switch is left alone"
+    );
+
+    // The next context plays in the saved mode again.
+    find(&app.window, AccessibleRole::Button, "Play Singer").invoke_accessible_default_action();
+    assert_eq!(app.last_played().2, Some(ShuffleMode::Off));
+}
+
+#[test]
+fn shuffle_albums_on_the_artists_page_plays_the_shown_artists_albums() {
+    let app = start();
+    app.window.set_artists_filter("zed".into());
+    app.window.invoke_artists_filter_edited("zed".into());
+    find(
+        &app.window,
+        AccessibleRole::Button,
+        "Shuffle the albums of the artists shown",
+    )
+    .invoke_accessible_default_action();
+    let (paths, origin, shuffle) = app.last_played();
+    assert_eq!(paths, [app.path("z.flac")]);
+    assert_eq!(origin.as_deref(), Some("artists"));
+    assert_eq!(shuffle, Some(ShuffleMode::Albums));
 }
 
 #[test]

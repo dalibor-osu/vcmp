@@ -15,7 +15,7 @@ use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, Model, SharedString};
 use vcmp_app::library_view::LibraryView;
 use vcmp_app::player_service::{PlayerControl, PlayerService};
-use vcmp_app::{AppWindow, Page, PlayerState};
+use vcmp_app::{AppWindow, Collection, CollectionKind, Favourites, Page, PlayerState, QueueAt};
 use vcmp_library::Library;
 use vcmp_playback::{Command, Event, QueueView};
 
@@ -199,6 +199,7 @@ fn a_file_plays_its_folder_from_there() {
                 entries,
                 origin,
                 start,
+                ..
             } => Some((
                 entries
                     .iter()
@@ -246,4 +247,229 @@ fn a_folder_that_lost_its_files_gives_way_to_the_one_above() {
     app.view.reload();
     assert_eq!(app.crumbs(), ["music", "Band"]);
     assert_eq!(app.folders(), [("Studio".to_string(), 2)]);
+}
+
+impl App {
+    /// The tracks and origin of the queue command sent last.
+    fn queued(&self) -> (Vec<PathBuf>, Option<String>) {
+        let sent = std::mem::take(&mut *self.sent.0.borrow_mut());
+        let (entries, origin) = match sent.last() {
+            Some(Command::PlayNext(entries) | Command::AddToQueue(entries)) => (entries, None),
+            Some(Command::AddToEnd { entries, origin }) => (entries, origin.clone()),
+            other => panic!("a queue command was expected, not {other:?}"),
+        };
+        let paths = entries
+            .iter()
+            .map(|entry| PathBuf::from(&*entry.track.id))
+            .collect();
+        (paths, origin)
+    }
+
+    fn queue_folder(&self, row: i32, at: QueueAt) {
+        self.window.global::<PlayerState>().invoke_queue_collection(
+            Collection {
+                kind: CollectionKind::Folder,
+                id: row,
+            },
+            at,
+        );
+    }
+}
+
+/// The Albums tab, then the Folders tab, with the history kept from the start.
+fn with_history() -> (App, Rc<vcmp_app::navigation::History>) {
+    let app = start();
+    let history = vcmp_app::navigation::History::connect(&app.window, app.view.clone());
+    tab(&app.window, "Albums");
+    tab(&app.window, "Folders");
+    (app, history)
+}
+
+fn tab(window: &AppWindow, label: &str) {
+    find(window, AccessibleRole::Tab, label).invoke_accessible_default_action();
+    settle();
+}
+
+/// Runs the change handlers through which the window reports a move.
+fn settle() {
+    mock_elapsed_time(Duration::ZERO);
+}
+
+impl App {
+    fn back(&self) {
+        self.window.invoke_go_back();
+        settle();
+    }
+
+    fn forward(&self) {
+        self.window.invoke_go_forward();
+        settle();
+    }
+
+    /// The folder the list selects, by name.
+    fn selected(&self) -> String {
+        let index = self.window.get_folder_selected() as usize;
+        self.folders()[index].0.clone()
+    }
+}
+
+#[test]
+fn a_folders_menu_queues_every_track_under_it_as_the_browser_lists_them() {
+    let app = start();
+    app.sent.0.borrow_mut().clear();
+    assert_eq!(app.folders(), [("music".to_string(), 4)]);
+    app.queue_folder(0, QueueAt::Last);
+    let (tracks, origin) = app.queued();
+    let band = app.music.join("Band");
+    // Subfolders before the folder's own files, each by name.
+    assert_eq!(
+        tracks,
+        [
+            band.join("Live").join("1.flac"),
+            band.join("Studio").join("a.flac"),
+            band.join("Studio").join("b.flac"),
+            app.music.join("loose.flac"),
+        ]
+    );
+    assert_eq!(
+        origin,
+        Some(format!("folder:{}", app.music.to_string_lossy()))
+    );
+
+    app.open("music");
+    assert_eq!(app.folders(), [("Band".to_string(), 3)]);
+    app.queue_folder(0, QueueAt::Next);
+    assert_eq!(app.queued().0.len(), 3, "as many as the row counts");
+}
+
+#[test]
+fn a_folders_menu_likes_every_track_under_it() {
+    let app = start();
+    app.open("music");
+    let band = Collection {
+        kind: CollectionKind::Folder,
+        id: 0,
+    };
+    let favourites = app.window.global::<Favourites>();
+    favourites.invoke_prepare_collection(band.clone());
+    assert!(!favourites.get_menu_removes());
+    favourites.invoke_toggle_collection(band.clone());
+    favourites.invoke_prepare_collection(band);
+    assert!(favourites.get_menu_removes(), "all three are liked now");
+}
+
+#[test]
+fn back_and_forward_go_through_the_folders_then_on_to_the_section_before() {
+    let (app, _history) = with_history();
+    app.open("music");
+    app.open("Band");
+    app.open("Studio");
+    find(&app.window, AccessibleRole::Button, "Music folders").invoke_accessible_default_action();
+    settle();
+    assert!(app.crumbs().is_empty());
+
+    app.back();
+    assert_eq!(
+        app.crumbs(),
+        ["music", "Band", "Studio"],
+        "a jump up the path is undone"
+    );
+    app.back();
+    assert_eq!(app.crumbs(), ["music", "Band"]);
+    assert_eq!(app.selected(), "Studio", "the folder came from");
+    app.back();
+    assert_eq!(app.crumbs(), ["music"]);
+    assert_eq!(app.selected(), "Band");
+    app.back();
+    assert!(app.crumbs().is_empty());
+    assert_eq!(app.selected(), "music");
+    app.back();
+    assert_eq!(
+        app.window.get_current_page(),
+        Page::Albums,
+        "then the section before"
+    );
+
+    app.forward();
+    assert_eq!(app.window.get_current_page(), Page::Folders);
+    assert!(app.crumbs().is_empty());
+    app.forward();
+    app.forward();
+    assert_eq!(app.crumbs(), ["music", "Band"]);
+
+    // Going up the path is a move too: it drops what was ahead.
+    find(&app.window, AccessibleRole::Button, "music").invoke_accessible_default_action();
+    settle();
+    assert_eq!(app.crumbs(), ["music"]);
+    app.forward();
+    assert_eq!(app.crumbs(), ["music"], "nothing ahead");
+    app.back();
+    assert_eq!(app.crumbs(), ["music", "Band"]);
+}
+
+#[test]
+fn the_sidebar_opens_folders_at_the_top_and_back_returns_to_the_folder() {
+    let (app, _history) = with_history();
+    app.open("music");
+    app.open("Band");
+    tab(&app.window, "Albums");
+    tab(&app.window, "Folders");
+    assert!(
+        app.crumbs().is_empty(),
+        "the music folders, like the other grids"
+    );
+
+    app.back();
+    assert_eq!(app.window.get_current_page(), Page::Albums);
+    app.back();
+    assert_eq!(app.window.get_current_page(), Page::Folders);
+    assert_eq!(app.crumbs(), ["music", "Band"]);
+}
+
+#[test]
+fn a_folder_gone_is_passed_over_by_back() {
+    let (app, _history) = with_history();
+    app.open("music");
+    app.open("Band");
+    app.open("Live");
+    std::fs::remove_file(app.music.join("Band").join("Live").join("1.flac")).unwrap();
+    let mut scanner = Library::open(
+        &app.dir.path().join("library.sqlite3"),
+        &app.dir.path().join("cache"),
+    )
+    .unwrap();
+    scanner.scan(&AtomicBool::new(false), |_| {}).unwrap();
+    app.view.reload();
+    settle();
+    assert_eq!(app.crumbs(), ["music", "Band"]);
+
+    // The rescan moved the page; it is not a step to go back over.
+    app.back();
+    assert_eq!(app.crumbs(), ["music"], "every press moves");
+    app.forward();
+    assert_eq!(app.crumbs(), ["music", "Band"]);
+    app.forward();
+    assert_eq!(app.crumbs(), ["music", "Band"], "nothing ahead");
+}
+
+#[test]
+fn a_remembered_folder_that_is_gone_shows_its_nearest_parent() {
+    let (app, _history) = with_history();
+    app.open("music");
+    app.open("Band");
+    app.open("Live");
+    tab(&app.window, "Albums");
+    std::fs::remove_file(app.music.join("Band").join("Live").join("1.flac")).unwrap();
+    let mut scanner = Library::open(
+        &app.dir.path().join("library.sqlite3"),
+        &app.dir.path().join("cache"),
+    )
+    .unwrap();
+    scanner.scan(&AtomicBool::new(false), |_| {}).unwrap();
+    app.view.reload();
+    settle();
+
+    app.back();
+    assert_eq!(app.window.get_current_page(), Page::Folders);
+    assert_eq!(app.crumbs(), ["music", "Band"]);
 }

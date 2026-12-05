@@ -199,8 +199,14 @@ impl Engine {
                 entries,
                 origin,
                 start,
+                shuffle,
             } => {
-                self.queue.set_context(entries, origin, start);
+                match shuffle {
+                    Some(mode) => self
+                        .queue
+                        .set_context_with_shuffle(entries, origin, start, mode),
+                    None => self.queue.set_context(entries, origin, start),
+                };
                 self.failures = 0;
                 self.start_playing();
             }
@@ -222,6 +228,22 @@ impl Engine {
             }
             Command::ClearUpNext => {
                 self.queue.clear_up_next();
+                self.queue_changed();
+            }
+            Command::AddToEnd { entries, origin } => {
+                self.queue.add_to_end(entries, origin);
+                self.queue_changed();
+            }
+            Command::RemoveFromLater(index) => {
+                self.queue.remove_later(index);
+                self.queue_changed();
+            }
+            Command::MoveInLater { from, to } => {
+                self.queue.move_later(from, to);
+                self.queue_changed();
+            }
+            Command::ClearLater => {
+                self.queue.clear_later();
                 self.queue_changed();
             }
             Command::SetShuffle(mode) => {

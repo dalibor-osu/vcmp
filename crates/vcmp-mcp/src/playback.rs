@@ -22,11 +22,13 @@ use crate::tools::{MAX_FILES, VcmpServer, agent, failed, track_out};
 pub(crate) const INSTRUCTIONS: &str = "\
 Playing: play_tracks, play_album, play_playlist, play_label and play_artist replace \
 what plays with those tracks and start at once, as VCMP's own play buttons do; \
-queue_tracks puts tracks into Up next, which plays before the rest. Nothing waits for \
+queue_tracks puts tracks into Up next, which plays before the rest, or with at last \
+after the rest of what plays (the end of the queue). Nothing waits for \
 review, but the owner may have switched playback control off: then these tools say \
 so, and you can tell them where to switch it on. Tracks whose files are missing are left out and named in the answer under \
 left_out with the reason: tell the owner about them. playback_control plays, pauses, \
-stops, skips, seeks and brings VCMP's window to the front; edit_queue changes Up next; \
+stops, skips, seeks and brings VCMP's window to the front; edit_queue changes Up next \
+and the end of the queue; \
 set_playback_options sets shuffle, repeat and volume; list_output_devices and \
 set_output_device choose where the sound goes; set_sleep_timer stops playback after \
 this track or after some minutes. get_now_playing tells what plays, where in it, and \
@@ -40,8 +42,9 @@ choice: play_label plays it.";
 pub trait Playback: Send + Sync + 'static {
     /// Makes `play.tracks` what plays, and plays.
     fn play(&self, play: Play) -> Result<(), String>;
-    /// Puts tracks into Up next: at its front (`next`) or its end.
-    fn queue(&self, tracks: Vec<Track>, next: bool) -> Result<(), String>;
+    /// Puts tracks at the front of Up next, at its end, or at the end of the queue
+    /// (after the context), where `from` names who added them.
+    fn queue(&self, tracks: Vec<Track>, at: QueueAt, from: Context) -> Result<(), String>;
     fn control(&self, control: Control) -> Result<(), String>;
     fn set_options(&self, options: Options) -> Result<(), String>;
     /// Lists the output devices afresh; the window's list follows.
@@ -94,14 +97,18 @@ pub enum Control {
     Previous,
     Seek(Duration),
     /// Plays an entry of the queue, counted over Up next and then what follows it
-    /// ([`Status::up_next`], then [`Status::upcoming`]); the entries before it go.
+    /// ([`Status::up_next`], [`Status::upcoming`], then [`Status::later`]); the
+    /// entries before it go.
     SkipTo(usize),
-    RemoveFromUpNext(usize),
-    MoveInUpNext {
+    /// Removes the Up next or Later entry at this position, counted as for `SkipTo`.
+    Remove(usize),
+    /// Moves an Up next or Later entry to another position in the same part.
+    Move {
         from: usize,
         to: usize,
     },
     ClearUpNext,
+    ClearLater,
     /// Brings the window to the front.
     Raise,
 }
@@ -171,17 +178,34 @@ pub struct Status {
     pub volume: f32,
     pub muted: bool,
     pub shuffle: bool,
+    /// The kind chosen in Settings, which shuffle turned on uses.
     pub shuffle_kind: ShuffleKind,
+    /// The context plays its albums in random order, as "Shuffle albums" in the
+    /// window started it; `shuffle` is true meanwhile. Agents can't start it.
+    pub album_shuffle: bool,
     pub repeat: Repeat,
     pub output: OutputDevices,
     pub sleep_timer: SleepTimer,
     pub context: Option<Context>,
-    /// The files in Up next, then the context's next ones, in play order.
+    /// The files in Up next, then the context's next ones, in play order; while the
+    /// Later list holds tracks, those before it, with `upcoming_more` not listed.
     pub up_next: Vec<PathBuf>,
     pub upcoming: Vec<PathBuf>,
+    pub upcoming_more: usize,
+    /// The tracks added to the end of the queue, which play once the context reaches
+    /// its end.
+    pub later: Vec<Later>,
     /// How many tracks the context holds. With repeat all, or true random shuffle,
     /// `upcoming` goes on past them, to the queue panel's limit.
     pub context_len: usize,
+}
+
+/// A track added to the end of the queue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Later {
+    pub path: PathBuf,
+    /// Where it was added from; `None` when nothing named it.
+    pub from: Option<Context>,
 }
 
 /// The most minutes the sleep timer counts down from, as the window's longest choice.
@@ -241,21 +265,24 @@ pub struct PlayArtistArgs {
     shuffle: Option<bool>,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum QueueAt {
     /// At the front of Up next: they play after the current track.
     Next,
-    /// At the end of Up next.
+    /// At the end of Up next, which plays before the rest of what plays.
     #[default]
     End,
+    /// At the end of the queue: after the rest of what plays (the end of the repeat
+    /// cycle playing, or of a pass of true_random shuffle).
+    Last,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct QueueArgs {
     /// In the order to play them, at most 500.
     track_ids: Vec<i64>,
-    /// next or end (default end).
+    /// next, end (of Up next; the default) or last (the end of the queue).
     #[serde(default)]
     at: QueueAt,
 }
@@ -291,12 +318,15 @@ pub struct ControlArgs {
 pub enum QueueEdit {
     /// Plays the entry at position; the entries before it are dropped.
     SkipTo,
-    /// Removes the Up next entry at position.
+    /// Removes the Up next or end-of-queue entry at position.
     Remove,
-    /// Moves the Up next entry at position to the position to.
+    /// Moves the Up next or end-of-queue entry at position to the position to, in
+    /// the same part.
     Move,
     /// Empties Up next.
     ClearUpNext,
+    /// Empties the end of the queue (later).
+    ClearLater,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -305,7 +335,7 @@ pub struct EditQueueArgs {
     /// An entry's position as get_now_playing lists it: Up next first, from 0, then
     /// what follows.
     position: Option<u32>,
-    /// For move: the Up next position the entry goes to.
+    /// For move: the position the entry goes to.
     to: Option<u32>,
 }
 
@@ -605,13 +635,28 @@ fn status_out(
     // the rest repeats it, or draws from it at random.
     let repeats = status.context_len > 0
         && (status.repeat == Repeat::All
-            || (status.shuffle && status.shuffle_kind == ShuffleKind::TrueRandom));
+            || (status.shuffle
+                && !status.album_shuffle
+                && status.shuffle_kind == ShuffleKind::TrueRandom));
     let pass = if repeats {
         &status.upcoming[..status.context_len.min(status.upcoming.len())]
     } else {
         &status.upcoming[..]
     };
     let shown = &pass[..upcoming.min(pass.len())];
+    let later_from = status.up_next.len() + status.upcoming.len();
+    let later = status
+        .later
+        .iter()
+        .enumerate()
+        .map(|(index, later)| {
+            Ok(serde_json::json!({
+                "position": later_from + index,
+                "track": queued_out(library, &later.path)?,
+                "from": later.from.as_ref().map(|from| context_out(library, from)).transpose()?,
+            }))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     Ok(serde_json::json!({
         "state": state_name(status.state),
         "track": status.current.as_ref().map(|path| queued_out(library, path)).transpose()?,
@@ -624,6 +669,7 @@ fn status_out(
             ShuffleKind::FewerRepeats => "fewer_repeats",
             ShuffleKind::TrueRandom => "true_random",
         },
+        "album_shuffle": status.album_shuffle,
         "repeat": repeat_name(status.repeat),
         "output_device": status.output.chosen,
         "playing_through_instead": status.output.fallback,
@@ -631,7 +677,8 @@ fn status_out(
         "context": status.context.as_ref().map(|context| context_out(library, context)).transpose()?,
         "up_next": entries(&status.up_next, 0)?,
         "upcoming": entries(shown, status.up_next.len())?,
-        "more_upcoming": pass.len() - shown.len(),
+        "more_upcoming": pass.len() - shown.len() + status.upcoming_more,
+        "later": later,
         "repeats": repeats,
     }))
 }
@@ -778,23 +825,29 @@ impl VcmpServer {
     }
 
     #[tool(
-        description = "Put tracks into Up next, which plays before the rest of the queue: next (right after the current track) or at its end. Tracks whose files are missing are left out and named in the answer."
+        description = "Queue tracks: next (right after the current track), end (the end of Up next, which plays before the rest of the queue) or last (the end of the queue, after the rest of what plays). Tracks whose files are missing are left out and named in the answer."
     )]
     async fn queue_tracks(
         &self,
         Parameters(args): Parameters<QueueArgs>,
+        context: RequestContext<RoleServer>,
     ) -> Result<String, String> {
         check_count(&args.track_ids)?;
         let chosen = self
             .read_raw(move |library| choose(by_id(library, &args.track_ids)?, None))
             .await?;
         let queued = chosen.tracks.len();
-        let next = args.at == QueueAt::Next;
+        let at = args.at;
+        let from = Context::Agent(agent(&context));
         self.play_on(move |playback| {
-            playback.queue(chosen.tracks, next)?;
+            playback.queue(chosen.tracks, at, from)?;
             Ok(serde_json::json!({
                 "queued": queued,
-                "at": if next { "next" } else { "end" },
+                "at": match at {
+                    QueueAt::Next => "next",
+                    QueueAt::End => "end",
+                    QueueAt::Last => "last",
+                },
                 "left_out": chosen.left_out,
             }))
         })
@@ -832,7 +885,7 @@ impl VcmpServer {
     }
 
     #[tool(
-        description = "Change the queue: skip_to plays the entry at position (entries before it are dropped), remove takes an Up next entry out, move moves one to the Up next position to, clear_up_next empties Up next. Positions are as get_now_playing lists them."
+        description = "Change the queue: skip_to plays the entry at position (entries before it are dropped), remove takes an Up next or later entry out, move moves one to the position to within Up next or within later, clear_up_next empties Up next, clear_later empties the end of the queue. Positions are as get_now_playing lists them."
     )]
     async fn edit_queue(
         &self,
@@ -845,12 +898,13 @@ impl VcmpServer {
         };
         let control = match args.action {
             QueueEdit::SkipTo => Control::SkipTo(position()?),
-            QueueEdit::Remove => Control::RemoveFromUpNext(position()?),
-            QueueEdit::Move => Control::MoveInUpNext {
+            QueueEdit::Remove => Control::Remove(position()?),
+            QueueEdit::Move => Control::Move {
                 from: position()?,
                 to: args.to.ok_or("move needs to")? as usize,
             },
             QueueEdit::ClearUpNext => Control::ClearUpNext,
+            QueueEdit::ClearLater => Control::ClearLater,
         };
         self.play_on(move |playback| {
             playback.control(control)?;
@@ -938,7 +992,7 @@ impl VcmpServer {
     }
 
     #[tool(
-        description = "What plays now: the track, playing, paused or stopped, the position, volume, shuffle, repeat, output device and sleep timer, what it plays from, Up next, and the tracks after it. With repeats true (repeat all, or true_random shuffle) the tracks after it go on without end: they are listed for one pass, as many as the context holds."
+        description = "What plays now: the track, playing, paused or stopped, the position, volume, shuffle (album_shuffle true while the window's Shuffle albums plays albums in random order, each album through), repeat, output device and sleep timer, what it plays from, Up next, the tracks after it, and later: the tracks added to the end of the queue, which play once the rest has (with where each was added from). With repeats true (repeat all, or true_random shuffle) the tracks after it go on without end: they are listed for one pass, as many as the context holds."
     )]
     async fn get_now_playing(
         &self,

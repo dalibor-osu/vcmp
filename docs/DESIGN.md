@@ -276,3 +276,7 @@ the owner's until reviewed; keep, change or drop each.
   slide takes the view across 1800 px. The cards glide in step with the panel, on
   its own easing, rather than on an animation of their own; the album kept in place
   is the first of the top row in view. Search's grids still lay out each frame.
+- 2026-12-05, the player bar's marks: the Lossless and Scrobble marks move from over
+  the time played to the middle of the free room between the start of the position
+  row and the shuffle button, as a pair (Lossless first), which looks more balanced.
+  They still show from a window of about 930 px.

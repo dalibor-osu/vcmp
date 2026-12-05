@@ -332,8 +332,7 @@ export component PlayerBar inherits Rectangle {
     private property <bool> scrobble-shown: PlayerState.scrobble != ScrobbleMark.none && LastfmState.status == LastfmStatus.connected;
     // The times either side of the position slider.
     private property <length> time-width: 52px;
-    // The transport buttons are centred; the marks need the room left of them, above
-    // the time played.
+    // The transport buttons are centred; the marks need the room left of them.
     private property <length> transport-width: 4 * Theme.target-height + 48px + 4 * Theme.space-s;
     // The heart sits in the buttons' row, halfway between the repeat button and
     // where the total length starts below. The buttons stay centred while that
@@ -343,6 +342,9 @@ export component PlayerBar inherits Rectangle {
     private property <length> transport-end: root.transport-x + root.transport-width;
     private property <length> heart-x: min(controls.width - Theme.target-height, max(root.transport-end + Theme.space-s, (root.transport-end + controls.width - root.time-width - Theme.target-height) / 2));
     private property <bool> marks-fit: root.transport-x >= root.time-width + Theme.space-s;
+    // Both marks side by side; they are centred as a pair, so neither moves when the
+    // other is hidden.
+    private property <length> marks-width: 2 * 16px + Theme.space-xs;
     // The cover and room for a few letters of the title: 132 px.
     private property <length> track-min-width: 56px + Theme.space-s + 68px;
     // The buttons and the heart beside them: 288 px.
@@ -459,9 +461,9 @@ export component PlayerBar inherits Rectangle {
             alignment: center;
             spacing: 0px;
 
-            // The buttons, with the marks for a lossless file and Last.fm at the
-            // left end, above the time played, each in a place of its own, and the
-            // heart at the right end, above the total length. The marks show only
+            // The buttons, with the marks for a lossless file and Last.fm centred
+            // in the room left of them, each in a place of its own, and the heart
+            // at the right end, above the total length. The marks show only
             // where the buttons leave them room.
             Rectangle {
                 min-height: transport.min-height;
@@ -480,7 +482,7 @@ export component PlayerBar inherits Rectangle {
                             glyph: Glyph.shuffle;
                             checkable: true;
                             active: PlayerState.shuffle == Shuffle.on;
-                            label: @tr("Shuffle");
+                            label: PlayerState.album-shuffle ? @tr("Shuffle albums") : @tr("Shuffle");
                             clicked => {
                                 PlayerState.set-shuffle(PlayerState.shuffle == Shuffle.on ? Shuffle.off : Shuffle.on);
                             }
@@ -535,14 +537,14 @@ export component PlayerBar inherits Rectangle {
                 }
 
                 if PlayerState.lossless-format != "" && root.marks-fit: TrackMark {
-                    x: root.time-width - 2 * self.width - Theme.space-xs;
+                    x: (root.transport-x - root.marks-width) / 2;
                     y: (parent.height - self.height) / 2;
                     glyph: Glyph.lossless;
                     label: @tr("Lossless ({})", PlayerState.lossless-format);
                 }
 
                 if root.scrobble-shown && root.marks-fit: TrackMark {
-                    x: root.time-width - self.width;
+                    x: (root.transport-x - root.marks-width) / 2 + root.marks-width - self.width;
                     y: (parent.height - self.height) / 2;
                     glyph: PlayerState.scrobble == ScrobbleMark.scrobbled ? Glyph.scrobbled : Glyph.scrobble;
                     tint: PlayerState.scrobble == ScrobbleMark.scrobbled ? Theme.colors.text : Theme.colors.text-muted;

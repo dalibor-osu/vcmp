@@ -152,6 +152,7 @@ impl App {
                     entries,
                     origin,
                     start,
+                    ..
                 } => Some((entries.len(), origin.clone(), *start)),
                 _ => None,
             })

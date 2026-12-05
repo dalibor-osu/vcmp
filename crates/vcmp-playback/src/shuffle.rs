@@ -1,4 +1,4 @@
-//! The "less repeats" shuffle order.
+//! The "less repeats" shuffle order, and the album shuffle order (see [`albums`]).
 //!
 //! A cycle is a random permutation of the context, so every track plays once per
 //! cycle. On top of that, the order keeps tracks by the same artist, then tracks from
@@ -219,6 +219,28 @@ pub(crate) fn spread(
         order.push(item);
     }
     order
+}
+
+/// Returns `items` (indices into the context) album by album: the albums in a plain
+/// random order, each album's items in the order `items` lists them. An item with no
+/// album is an album of its own.
+pub(crate) fn albums(items: &[usize], groups: &Groups, rng: &mut Rng) -> Vec<usize> {
+    let mut slot_of = HashMap::new();
+    let mut runs: Vec<Vec<usize>> = Vec::new();
+    for &item in items {
+        let slot = *slot_of.entry(groups.album[item]).or_insert_with(|| {
+            runs.push(Vec::new());
+            runs.len() - 1
+        });
+        runs[slot].push(item);
+    }
+    rng.shuffle(&mut runs);
+    runs.concat()
+}
+
+/// Whether context items `a` and `b` belong to the same album.
+pub(crate) fn same_album(groups: &Groups, a: usize, b: usize) -> bool {
+    groups.album[a] == groups.album[b]
 }
 
 #[cfg(test)]

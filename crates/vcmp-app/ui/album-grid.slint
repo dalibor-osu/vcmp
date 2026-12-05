@@ -1,8 +1,9 @@
 import { Theme } from "theme.slint";
 import { FocusRing, MenuHost } from "components.slint";
 import { Labels } from "labels.slint";
-import { PlayerState } from "player-state.slint";
+import { Collection, CollectionKind, PlayerState, QueueAt } from "player-state.slint";
 import { Favourites, FavouritesPicture } from "favourites.slint";
+import { Confirmation } from "confirmation.slint";
 
 export enum ArtworkState { none, loading, loaded }
 
@@ -150,9 +151,12 @@ export component AlbumGrid {
     in property <bool> round;
     // Playlists: track counts as subtitles.
     in property <bool> playlists;
-    // Albums whose cards have a menu: Play next, Add to queue, favourites and labels
+    // Albums whose cards have a menu: the three queue actions, favourites and labels
     // for their tracks.
     in property <bool> album-menu;
+    // Artists or playlists whose cards have a menu: the three queue actions and
+    // favourites for all their tracks.
+    in property <bool> collection-menu;
     // The keyboard's current card.
     in-out property <int> current: 0;
     // The queue panel's slide (app-window.slint), so the cards glide between the
@@ -166,10 +170,50 @@ export component AlbumGrid {
     callback visible-range-changed(int, int);
     callback activated(int);
 
+    // A question about many tracks is open: the focus comes back here after it.
+    private property <bool> asked;
+    private property <int> answers: Confirmation.answers;
+
+    changed answers => {
+        if root.asked {
+            root.asked = false;
+            focus.focus();
+        }
+    }
+
+    // The card `index` as a collection.
+    function collection(index: int) -> Collection {
+        {
+            kind: root.album-menu ? CollectionKind.album : root.round ? CollectionKind.artist : root.albums[index].favourites ? CollectionKind.favourites : CollectionKind.playlist,
+            id: root.albums[index].id
+        }
+    }
+
+    // Card `index` has a menu: an album, an artist, or a playlist with tracks.
+    function has-menu(index: int) -> bool {
+        index >= 0 && index < root.albums.length && (root.album-menu || (root.collection-menu && (root.round || root.albums[index].track-count > 0)))
+    }
+
+    // What the menu of card `index` shows depends on the card.
+    function prepare-menu(index: int) {
+        if root.album-menu {
+            Labels.prepare-album(root.albums[index].id);
+        }
+        Favourites.prepare-collection(root.collection(index));
+    }
+
+    function queue(at: QueueAt) {
+        if root.album-menu {
+            PlayerState.queue-album(root.albums[root.current].id, at);
+        } else {
+            PlayerState.queue-collection(root.collection(root.current), at);
+        }
+        root.asked = Confirmation.open;
+    }
+
     function show-menu(index: int, x: length, y: length) {
         root.current = index;
-        Labels.prepare-album(root.albums[index].id);
-        Favourites.prepare-album(root.albums[index].id);
+        root.prepare-menu(index);
         menu.show({ x: x - menu.absolute-position.x, y: y - menu.absolute-position.y });
     }
 
@@ -310,8 +354,8 @@ export component AlbumGrid {
     accessible-role: list;
     forward-focus: focus;
 
-    // The card's menu: the album's tracks into Up next or the favourites, and labels
-    // for every track.
+    // The card's menu: the tracks of the album, artist or playlist into the queue or
+    // the favourites, and for an album labels for every track.
     // In a MenuHost, so the pointer is read right while the menu is open.
     host := MenuHost {
         width: 100%;
@@ -322,34 +366,41 @@ export component AlbumGrid {
             y: host.shift-y;
             width: host.width;
             height: host.height;
-            enabled: root.album-menu;
+            enabled: root.has-menu(root.current);
 
             Menu {
                 MenuItem {
                     title: @tr("Play next");
                     activated => {
-                        PlayerState.queue-album(root.albums[root.current].id, true);
+                        root.queue(QueueAt.next);
                     }
                 }
                 MenuItem {
                     title: @tr("Add to queue");
                     activated => {
-                        PlayerState.queue-album(root.albums[root.current].id, false);
+                        root.queue(QueueAt.end);
+                    }
+                }
+                MenuItem {
+                    title: @tr("Add to end of queue");
+                    activated => {
+                        root.queue(QueueAt.last);
                     }
                 }
                 MenuItem {
                     title: Favourites.entry(Favourites.menu-removes);
                     activated => {
-                        Favourites.toggle-album(root.albums[root.current].id);
+                        Favourites.toggle-collection(root.collection(root.current));
+                        root.asked = Confirmation.open;
                     }
                 }
-                MenuSeparator { }
-                MenuItem {
+                if root.album-menu: MenuSeparator { }
+                if root.album-menu: MenuItem {
                     title: @tr("Labels for every track");
                     enabled: false;
                 }
-                MenuSeparator { }
-                for choice in Labels.choices: MenuItem {
+                if root.album-menu: MenuSeparator { }
+                for choice in root.album-menu ? Labels.choices : []: MenuItem {
                     title: choice.partial ? @tr("{} (on some)", choice.name) : choice.name;
                     checkable: true;
                     checked: choice.checked;
@@ -357,8 +408,8 @@ export component AlbumGrid {
                         Labels.toggle-album(root.albums[root.current].id, choice.id);
                     }
                 }
-                if Labels.choices.length > 0: MenuSeparator { }
-                MenuItem {
+                if root.album-menu && Labels.choices.length > 0: MenuSeparator { }
+                if root.album-menu: MenuItem {
                     title: @tr("New label…");
                     activated => {
                         Labels.new-for-album(root.albums[root.current].id);
@@ -393,11 +444,10 @@ export component AlbumGrid {
                         root.move-to(root.albums.length - 1);
                     } else if event.text == Key.Return || event.text == Key.Space {
                         root.activated(root.current);
-                    } else if root.album-menu && root.albums.length > 0 && (event.text == Key.Menu || (event.modifiers.shift && event.text == Key.F10)) {
-                        // The menu opens on its own; it needs the album's labels and
-                        // favourites first.
-                        Labels.prepare-album(root.albums[root.current].id);
-                        Favourites.prepare-album(root.albums[root.current].id);
+                    } else if root.has-menu(root.current) && (event.text == Key.Menu || (event.modifiers.shift && event.text == Key.F10)) {
+                        // The menu opens on its own; it needs the card's favourites
+                        // (and an album's labels) first.
+                        root.prepare-menu(root.current);
                         return reject;
                     } else {
                         return reject;
@@ -428,7 +478,7 @@ export component AlbumGrid {
                         root.activated(self.index);
                     }
                     menu-requested(x, y) => {
-                        if root.album-menu {
+                        if root.has-menu(self.index) {
                             root.show-menu(self.index, x, y);
                         }
                     }
@@ -451,9 +501,12 @@ export component CardGrid {
     in property <bool> playlists;
     in property <length> available-width;
     in property <string> label;
-    // Albums whose cards have a menu: Play next, Add to queue, favourites and labels
+    // Albums whose cards have a menu: the three queue actions, favourites and labels
     // for their tracks.
     in property <bool> album-menu;
+    // Artists or playlists whose cards have a menu: the three queue actions and
+    // favourites for all their tracks.
+    in property <bool> collection-menu;
     in-out property <int> current: 0;
     // The queue panel's slide, as for `AlbumGrid`: the cards glide between the
     // layouts for the page's two widths. Left at rest outside the pages.
@@ -462,10 +515,50 @@ export component CardGrid {
     in property <bool> slide-opening;
     callback activated(int);
 
+    // A question about many tracks is open: the focus comes back here after it.
+    private property <bool> asked;
+    private property <int> answers: Confirmation.answers;
+
+    changed answers => {
+        if root.asked {
+            root.asked = false;
+            focus.focus();
+        }
+    }
+
+    // The card `index` as a collection.
+    function collection(index: int) -> Collection {
+        {
+            kind: root.album-menu ? CollectionKind.album : root.round ? CollectionKind.artist : root.tiles[index].favourites ? CollectionKind.favourites : CollectionKind.playlist,
+            id: root.tiles[index].id
+        }
+    }
+
+    // Card `index` has a menu: an album, an artist, or a playlist with tracks.
+    function has-menu(index: int) -> bool {
+        index >= 0 && index < root.tiles.length && (root.album-menu || (root.collection-menu && (root.round || root.tiles[index].track-count > 0)))
+    }
+
+    // What the menu of card `index` shows depends on the card.
+    function prepare-menu(index: int) {
+        if root.album-menu {
+            Labels.prepare-album(root.tiles[index].id);
+        }
+        Favourites.prepare-collection(root.collection(index));
+    }
+
+    function queue(at: QueueAt) {
+        if root.album-menu {
+            PlayerState.queue-album(root.tiles[root.current].id, at);
+        } else {
+            PlayerState.queue-collection(root.collection(root.current), at);
+        }
+        root.asked = Confirmation.open;
+    }
+
     function show-menu(index: int, x: length, y: length) {
         root.current = index;
-        Labels.prepare-album(root.tiles[index].id);
-        Favourites.prepare-album(root.tiles[index].id);
+        root.prepare-menu(index);
         menu.show({ x: x - menu.absolute-position.x, y: y - menu.absolute-position.y });
     }
 
@@ -513,8 +606,8 @@ export component CardGrid {
     accessible-label: root.label;
     forward-focus: focus;
 
-    // The card's menu: the album's tracks into Up next or the favourites, and labels
-    // for every track.
+    // The card's menu: the tracks of the album, artist or playlist into the queue or
+    // the favourites, and for an album labels for every track.
     // In a MenuHost, so the pointer is read right while the menu is open.
     host := MenuHost {
         width: 100%;
@@ -525,34 +618,41 @@ export component CardGrid {
             y: host.shift-y;
             width: host.width;
             height: host.height;
-            enabled: root.album-menu;
+            enabled: root.has-menu(root.current);
 
             Menu {
                 MenuItem {
                     title: @tr("Play next");
                     activated => {
-                        PlayerState.queue-album(root.tiles[root.current].id, true);
+                        root.queue(QueueAt.next);
                     }
                 }
                 MenuItem {
                     title: @tr("Add to queue");
                     activated => {
-                        PlayerState.queue-album(root.tiles[root.current].id, false);
+                        root.queue(QueueAt.end);
+                    }
+                }
+                MenuItem {
+                    title: @tr("Add to end of queue");
+                    activated => {
+                        root.queue(QueueAt.last);
                     }
                 }
                 MenuItem {
                     title: Favourites.entry(Favourites.menu-removes);
                     activated => {
-                        Favourites.toggle-album(root.tiles[root.current].id);
+                        Favourites.toggle-collection(root.collection(root.current));
+                        root.asked = Confirmation.open;
                     }
                 }
-                MenuSeparator { }
-                MenuItem {
+                if root.album-menu: MenuSeparator { }
+                if root.album-menu: MenuItem {
                     title: @tr("Labels for every track");
                     enabled: false;
                 }
-                MenuSeparator { }
-                for choice in Labels.choices: MenuItem {
+                if root.album-menu: MenuSeparator { }
+                for choice in root.album-menu ? Labels.choices : []: MenuItem {
                     title: choice.partial ? @tr("{} (on some)", choice.name) : choice.name;
                     checkable: true;
                     checked: choice.checked;
@@ -560,8 +660,8 @@ export component CardGrid {
                         Labels.toggle-album(root.tiles[root.current].id, choice.id);
                     }
                 }
-                if Labels.choices.length > 0: MenuSeparator { }
-                MenuItem {
+                if root.album-menu && Labels.choices.length > 0: MenuSeparator { }
+                if root.album-menu: MenuItem {
                     title: @tr("New label…");
                     activated => {
                         Labels.new-for-album(root.tiles[root.current].id);
@@ -592,11 +692,10 @@ export component CardGrid {
                         root.current = last;
                     } else if event.text == Key.Return || event.text == Key.Space {
                         root.activated(root.current);
-                    } else if root.album-menu && root.tiles.length > 0 && (event.text == Key.Menu || (event.modifiers.shift && event.text == Key.F10)) {
-                        // The menu opens on its own; it needs the album's labels and
-                        // favourites first.
-                        Labels.prepare-album(root.tiles[root.current].id);
-                        Favourites.prepare-album(root.tiles[root.current].id);
+                    } else if root.has-menu(root.current) && (event.text == Key.Menu || (event.modifiers.shift && event.text == Key.F10)) {
+                        // The menu opens on its own; it needs the card's favourites
+                        // (and an album's labels) first.
+                        root.prepare-menu(root.current);
                         return reject;
                     } else {
                         return reject;
@@ -620,7 +719,7 @@ export component CardGrid {
                     root.activated(index);
                 }
                 menu-requested(x, y) => {
-                    if root.album-menu {
+                    if root.has-menu(index) {
                         root.show-menu(index, x, y);
                     }
                 }

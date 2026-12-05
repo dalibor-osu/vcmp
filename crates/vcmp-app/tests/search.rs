@@ -303,6 +303,7 @@ fn a_found_track_plays_the_results_from_there() {
                 entries,
                 origin,
                 start,
+                ..
             } => Some((
                 entries
                     .iter()

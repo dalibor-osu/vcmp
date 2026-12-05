@@ -22,7 +22,7 @@ DESIGN.md).
 | `ui/themes.slint` | `Themes` global, `ThemeWords`, and `ThemeRow`, `AccentRow`, `ThemeFilesRow` (Settings' rows) with `ThemeRows` (the wizard's theme and accent): the theme tiles, the accent dots and the theme file buttons, notes and contrast warning (see "Themes") |
 | `ui/settings-nav.slint` | `SettingsSection`, `SettingEntry` and the `SettingsNav` global: the section Settings shows, its search's query and results, and `open` for links into a section (see "Settings") |
 | `src/settings_nav.rs` | Settings' search (every typed word in a block's title, section name or keywords) and `open`, which shows Settings on a section from the wizard or the photo picker |
-| `ui/confirmation.slint` | `Confirmation` global and `ConfirmDialog`: the "are you sure?" before deleting a playlist, a label or the agents' backups |
+| `ui/confirmation.slint` | `Confirmation` global and `ConfirmDialog`: the "are you sure?" before deleting a playlist, a label or the agents' backups, and before queuing or liking more than 500 tracks at once (see "Collection menus") |
 | `ui/icons.slint` | The `Glyph` names, the `IconArt` global and `Icon` |
 | `ui/pages.slint` | `SearchPage`, `AlbumsPage`, `ArtistsPage`, `PlaylistsPage`, `SongsPage`, `FoldersPage`, `SettingsPage` (its sections, list and search, the list of entries the search reads, and its last section, About, with the `AboutSlint` badge) |
 | `ui/album-grid.slint` | `AlbumGrid` (cards created only for the rows in view; round for artists, track counts for playlists), `AlbumCard`, and `CardGrid` for a few cards inside a page |
@@ -96,7 +96,7 @@ DESIGN.md).
 | Every wrapped text sets `min-height: self.preferred-height` (or its height outright). Slint 1.18.1 measures an element an `if` creates at its single-line width, so a wrapped text there lost its last lines ([slint-ui/slint#13655](https://github.com/slint-ui/slint/issues/13655), fixed after 1.18.1); a text's own preferred height follows its real width. Drop the rule once Slint is past the fix | `tests/ui_invariants.rs` |
 | Clicking, keyboard-only use, theme choice and reduced motion (the user's choice against the system's) behave as designed; nothing leaves a 780 px wide window | `tests/ui_behaviour.rs` |
 | No std-widgets `ScrollView`: every scrolling part is a `ScrollArea`, which draws no scroll bar; the queue and Settings show none, and the queue's rows and Clear end inside the panel | `tests/ui_invariants.rs`, `tests/player.rs` |
-| Every track or album menu (one with Play next or Add to playlist) has the favourites entry | `tests/ui_invariants.rs` |
+| Every track or collection menu (one with Play next or Add to playlist) has the favourites entry | `tests/ui_invariants.rs` |
 | Every block of Settings has one entry in the list its search reads, and every entry one block | `tests/ui_invariants.rs` |
 | Each section of Settings shows its own rows; the search shows what it finds across sections; a narrow page has the sections' dropdown; the wizard's link opens AI agents | `tests/settings.rs` |
 
@@ -272,7 +272,7 @@ border, so the dialog's text keeps base's contrast.
 | The changes by agents list newest first, with Review or Undo where they apply, in a dialog of their own opened from Settings (Show changes…) | The decision is about the latest change; older ones are history. An undo is itself a change, so it can be undone (it writes the agent's tags again). The owner's request (2026-10-28): a busy month of changes cluttered Settings, so the page keeps one row that counts them. A review opened from the dialog takes its place and gives it back when it closes; a click beside the dialog closes it, as it holds nothing to lose |
 | Settings in sections (General, Library, Playback, Appearance, Online services, AI agents, then About), one shown at a time beside a list of them, with a search across all of them | The owner's choices (issue #108, `docs/specs/2026-11-19-settings-sections.md`): there was too much on one page. The list stays put while the section scrolls; a page narrower than the list plus 480 px (`Theme.settings-section-min-width`) has a dropdown above the section instead. The section shown is remembered across restarts and is a place in back and forward. The search shows the rows it finds themselves, working, under their sections' names |
 | Zoom in Settings, from 80 to 200 %, with Ctrl+= and Ctrl+- (Ctrl+0 for 100 %) | The owner's request (2026-10-28): on a large 2K monitor VCMP looked small. It scales the whole window on top of the system's own scale, so every size in `theme.slint` grows together and the layout rules still hold. Buttons on either side of the value step it, as zooming goes a step at a time; the shortcuts are the ones browsers use |
-| Small marks for the playing track: lossless (a waveform) and Last.fm (signal arcs, with a tick once the play counts), above the time played at the left end of the transport buttons' row | The owner's request (2026-10-28), moved there on 2026-11-19 (issue #107) so they keep their place whatever the title. Each has a place of its own, so neither moves when the other is hidden, and they show only where the centred buttons leave them room (windows from about 930 px wide). Muted and 14 px, so they inform without competing with the title; the scrobbled mark turns to text colour and changes shape, so the state never rests on colour. Their name shows above them under the pointer and is what a screen reader hears. The Last.fm mark shows only while an account is connected, and only for plays Last.fm would count (an artist, and longer than 30 s) |
+| Small marks for the playing track: lossless (a waveform) and Last.fm (signal arcs, with a tick once the play counts), centred in the room between the start of the position row and the shuffle button | The owner's request (2026-10-28), moved into the transport buttons' row on 2026-11-19 (issue #107) so they keep their place whatever the title, and centred in the room left of the buttons on 2026-12-05. Each has a place of its own, so neither moves when the other is hidden, and they show only where the centred buttons leave them room (windows from about 930 px wide). Muted and 14 px, so they inform without competing with the title; the scrobbled mark turns to text colour and changes shape, so the state never rests on colour. Their name shows above them under the pointer and is what a screen reader hears. The Last.fm mark shows only while an account is connected, and only for plays Last.fm would count (an artist, and longer than 30 s) |
 | The wheel over the volume slider changes the volume, 5 % a notch; over the position slider it scrolls the page | The owner's request (2026-10-28). Turning the wheel to set the volume is what people expect of a player; seeking by wheel would happen by accident while scrolling. The volume is saved once the wheel rests (`Theme.wheel-commit-delay`), not on every step |
 | On Windows no system title bar: VCMP's own minimise, maximise and close buttons in the top right corner (`ui/window-frame.slint`, `src/title_bar.rs`), 46 × 32 px as Windows' own. The window drags by a 16 px strip along its top and by the sidebar down to its first section. The frame's border is `surface` and Windows' dark frame follows the theme | The owner's choice (issue #55, 2026-10-30): Windows painted its bar in the accent colour, a pink strip over the dark theme, on a row of its own. The window keeps Windows' styles and only gives the title bar's room to the app, so Windows still snaps, maximises on a double-click of a drag area, opens the window menu on Alt+Space or a right-click, and resizes at the edges. The maximise button answers Windows as its own (`HTMAXBUTTON`), so Windows 11 shows Snap layouts over it. Top right is where Windows users look for the buttons, and the page headers start 40 px down, so the 32 px buttons cover nothing. The strip is 16 px because detail pages, dialogs and the now playing view put controls from 16 or 24 px down; the now playing view's menu moves below the buttons. **The placement, sizes and hover are awaiting the owner's review** (DESIGN.md) |
 
@@ -318,11 +318,53 @@ left side (`tests/search.rs` checks the Search and artist pages).
 
 An album card's menu (a right click, or the Menu key or Shift+F10 on the current
 card) opens on the Albums page, an artist's albums and Search's albums. It starts
-with Play next and Add to queue, which put every track of the album into Up next
-(`PlayerState.queue-album`, `PlayerService::queue_album`): at its front or its end,
-in the album page's order (`Library::album_tracks`), leaving out tracks whose file
-is gone, as the track menus do. With Up next empty both give the same queue. Below
-them come the labels for every track (see [Labels](#labels)).
+with Play next, Add to queue and Add to end of queue, which put every track of the
+album into the queue (`PlayerState.queue-album`, `PlayerService::queue_album`, a
+`QueueAt`): at the front of Up next, at its end, or into the Later list after the
+context ([playback.md](playback.md#queue)), in the album page's order
+(`Library::album_tracks`), leaving out tracks whose file is gone, as the track menus
+do. With Up next empty the first two give the same queue. Below them come the
+labels for every track (see [Labels](#labels)).
+
+## Collection menus
+
+Every collection has a menu for all of its tracks (issue #121, the
+[spec](specs/2026-12-05-collection-queue-actions.md)): Play next, Add to queue and
+Add to end of queue, then the favourites entry, at the top of the menu.
+
+| Where | Opens with | Tracks, in this order |
+|---|---|---|
+| Album cards (Albums, an artist's albums, Search) | Right click; Menu key or Shift+F10 on the current card | The album's, as its page lists them; labels follow (see "Album grid") |
+| The album page's More menu | The three dots beside Shuffle | The same |
+| Artist cards (Artists, Search) and the artist page's More menu | As album cards; the three dots on the page | Everything by the artist, as Play plays it: their albums' tracks, then "Appears on" |
+| Playlist cards (Playlists with Favourites, Search) and the playlist page's More menu | As album cards; the three dots | The entries in playlist order; Favourites newest first |
+| Label rows on the Labels page and the label page's More menu | Right click; Menu key or Shift+F10 on the row; the three dots | The label page's order |
+| Folder rows on the Folders page, the music folders at the top included | Right click; Menu key or Shift+F10 on the current folder | Every track under it: each subfolder in turn, then the folder's own files, each by name as the browser lists them |
+
+- **One path.** Cards and rows name a `Collection` (a kind and the library id, the
+  folder's row, or -1 on the collection's own page) to `PlayerState.queue-collection`
+  and `Favourites.prepare-collection` / `toggle-collection`.
+  `LibraryView::collection_tracks` (`src/library_view/collections.rs`) reads the
+  tracks by id, so a card works while another page is open; a folder's come from
+  the tracks the folder browser holds (`FolderBrowser::tracks_under`). The album
+  card and page queue through their own `queue-album`, and like through the
+  collection callbacks too.
+- Files that are gone are left out of the queue; the favourites entry acts on every
+  track, as an album's does. A label with no tracks, a music folder that is not
+  connected, and a page without tracks show no entries.
+- Add to end of queue gives the Later entries the key Play gives that page:
+  `artist:<id>`, `playlist:<id>`, `favourites`, `label:<id>`, `folder:<path>`.
+- **Asking first.** Any queue action that would add more than 500 tracks
+  (`confirm::BIG_CHANGE`) asks in the confirmation dialog, naming how many: these
+  menus, album cards, and selections in track lists and the Songs table. The
+  favourites entry of a collection menu asks before liking or unliking more than
+  500, and on the Favourites playlist (card or page), where it reads Remove from
+  Favourites, it always asks. Rust asks (`src/confirm.rs`) through
+  `Confirmation.ask-queue`, `ask-favourites` and `ask-clear-favourites`, so the
+  words stay in `@tr()`, and learns the answer from `Confirmation.answered`. The
+  question opens before the action returns, so the menu that led there checks
+  `Confirmation.open` straight after it and takes the focus back when `answers`
+  goes up. Agents' queue tools never ask.
 
 Covers are uploaded as RGBA. With RGB images the GPU renderer converts every cover
 on every frame, which doubled the grid's render time.
@@ -427,11 +469,14 @@ the new view in too.
   without one the cover of their newest album; pictures load in the background like
   album covers (`CoverGrid`).
 - **An artist's page** (`ArtistView`) shows their picture, name and counts, Play,
-  Shuffle and the More menu (the photo's actions), their albums as a small grid (`CardGrid`, one tab stop with arrow
+  Shuffle and the More menu (everything by them into the queue or the favourites,
+  see "Collection menus", then the photo's actions), their albums as a small grid (`CardGrid`, one tab stop with arrow
   keys), and "Appears on": tracks credited to them on other artists' albums or on
   no album, each with its album name.
   - Play and Shuffle play their albums' tracks, then the appearances, as one
-    context (`artist:<id>`, named in the queue panel). A click or Enter on an
+    context (`artist:<id>`, named in the queue panel). "Shuffle albums", shown when
+    they have albums of their own, plays only those albums in random order, each
+    played through (see album shuffle under the player bar). A click or Enter on an
     appearance plays that list from there; its menu offers Play now, Play next and
     Add to queue.
   - An album chosen there opens on the Artists page, and its back button names the
@@ -709,16 +754,24 @@ Ctrl+F, acts while a dialog is open (`dialog-open` in `ui/app-window.slint`): th
 would change the page behind the scrim.
 
 - **A place** is a section on its grid, or the album, artist (or an artist's
-  album) or playlist page open in it, a section of Settings, or the Library check
-  open in place of Settings. A search in Settings is not a place.
+  album), playlist or label page open in it, a folder open in Folders (with the
+  path down to it from its music folder), a section of Settings, or the Library
+  check open in place of Settings. A search in Settings is not a place.
 - **Remembering:** the window calls `navigated` whenever the section or the page
   open in it changes, however that came about: the sidebar, a card, a back button,
-  Escape, a link in the player bar. Moving somewhere new drops what was ahead, as a
-  browser does; up to 100 places are kept behind.
+  Escape, a link in the player bar. The folder browser reports its own moves
+  (opening a folder, a step of the path, Backspace, Alt+Up). Moving somewhere new
+  drops what was ahead, as a browser does; up to 100 places are kept behind,
+  folders included ([spec](specs/2026-12-05-folder-navigation-history.md)).
 - **Going back or forward** shows the place through the same openers a click uses
   (`show-section`, `open_album_by_id`, ...). The `navigated` calls that follow find
-  the window where the history already is. A page that is gone meanwhile (an album
-  removed) leaves the window where it ended up.
+  the window where the history already is. A folder goes back straight to itself,
+  not through `show-section`, which sends Folders to its top.
+- **Gone places:** a page that is gone meanwhile (an album removed) leaves the
+  window where it ended up, and a folder that lost its tracks shows its nearest
+  parent that still has some. When that is where the window already was, the press
+  goes on to the next place, so every press moves. A library change that moves
+  Folders up corrects the current place rather than leaving the gone folder behind.
 
 ## Settings
 
@@ -783,6 +836,13 @@ table, which can hold tens of thousands of rows, once typing pauses for 150 ms.
 The page says when nothing matches, and Escape or the clear button empties the
 field. Unlike Search, a filter only narrows the page it is on.
 
+The Albums and Artists pages also have a "Shuffle albums" button after their title
+while their grid shows anything (album shuffle, issue #122). On Albums it plays the
+albums the grid shows, with the typed and the Labels filter applied, each album
+whole (`albums`, "Next from shuffled albums"). On Artists it plays the own albums of
+the artists the grid shows (`artists`, "Next from shuffled artists' albums"). The
+tracks come from the library's track list, album by album in disc and track order.
+
 While labels exist, the Songs and Albums pages also have a Labels button before the
 field (see [Labels](#labels)).
 
@@ -831,6 +891,12 @@ field (see [Labels](#labels)).
 - **Getting around:** the path above the lists ("Music folders › Hudba › …"), whose
   steps are buttons; Backspace or Alt+Up on the page goes up one folder. The
   folders are one tab stop (arrows, Enter opens), the files another (`TrackList`).
+  Every folder shown is a place in the [back and forward](#back-and-forward)
+  history, so the mouse's back button goes back through the folders before
+  leaving the section. The Folders sidebar entry opens the list of music folders,
+  as the other entries open their grids.
+- **Going up** (back, Backspace, Alt+Up, a step of the path) selects the folder the
+  page came from and scrolls it into view; going down starts at the top.
 - **Playing:** a file plays its folder's files from that one; the queue panel names
   the folder.
 
@@ -977,13 +1043,13 @@ The Albums page tells apart why it is empty:
     volume slider changes it, 5 % a notch (a third of that each frame of a
     `WheelScroller` glide, which adds up the same), and the volume is saved once
     the wheel has rested for 400 ms;
-  - above the time played, at the left end of the transport buttons' row, a mark
-    for a lossless file (FLAC, WAV, AIFF or ALAC, from the library's
-    `tracks.format`) and, while a Last.fm account is connected, a mark for a play
+  - in the transport buttons' row, centred between the start of the position row
+    and the shuffle button, a mark for a lossless file (FLAC, WAV, AIFF or ALAC,
+    from the library's `tracks.format`) and, while a Last.fm account is connected, a mark for a play
     Last.fm will count, which changes to a tick once it has (`PlayerState.scrobble`,
-    set from the same `lastfm::Play` that hands the scrobble over). Each keeps its
-    own place; they show where the buttons leave them room. Pointing at a mark
-    shows its name above it;
+    set from the same `lastfm::Play` that hands the scrobble over). They are centred
+    as a pair, so each keeps its own place when the other is hidden; they show where
+    the buttons leave them room. Pointing at a mark shows its name above it;
   - lyrics, now playing and the queue, three switches. The lyrics and now playing
     buttons each open their view, close it, or switch to it from the other (see
     [Now playing view](#now-playing-view)). The lyrics button is disabled while
@@ -1018,9 +1084,12 @@ The Albums page tells apart why it is empty:
     double-click, or Enter on it plays the album from there; a click selects it;
   - the track list is one tab stop (Up/Down, Home/End, Enter);
   - a track's menu (right click, or the Menu key on the current track) offers Play
-    now, Play next (front of Up next) and Add to queue (end of Up next);
-- **An album card's menu** offers Play next and Add to queue for the whole album
-  (see [Album grid](#album-grid)).
+    now, Play next (front of Up next), Add to queue (end of Up next) and Add to end
+    of queue (the Later list, after the album or list being played). Every track
+    menu sends the origin its page's Play would (`album:12`, `songs`,
+    `folder:<path>`, ...), which tracks added to the end keep;
+- **An album card's menu** offers the same three for the whole album (see
+  [Album grid](#album-grid)).
   - the playing track gets a play mark and an accent title.
 - **Space** plays and pauses everywhere except while typing in a text field, so
   controls are activated with Enter. Slint routes keys only to the focused element
@@ -1061,21 +1130,31 @@ The Albums page tells apart why it is empty:
     playlist's rows, and the list scrolls the same way while a drag is held near
     its edge.
   - The track menu offers what applies: Play, then Remove, Move up and Move down
-    for tracks added to Up next, or Play next and Add to queue for the album's (or
-    list's) own tracks, which stay in their place too. The engine can't take a
-    track out of the album being played. It shows the track
+    for tracks added to Up next or to the end of the queue (moving within that
+    list), Play next and Add to queue for those at the end, or Play next, Add to
+    queue and Add to end of queue for the album's (or list's) own tracks, which stay
+    in their place too. The engine can't take a track out of the album being played. It shows the track
   playing, Up next (with Clear, and a remove button per track), then "Next from" the
   album being played, at most 100 tracks ahead, as the engine reports them.
+  - The tracks added to the end of the queue (the Later list) follow where they
+    play, each run of one origin under "Then from <name>" ("Added to the end" when
+    nothing names it), with a remove button per track and a Clear of their own on
+    the first heading. Behind a long context, the context part stops at 100 tracks
+    with "N more tracks", so the Later list is always shown. When the context goes
+    on after it (repeat, true shuffle), its tracks follow under "Then from" the
+    context.
   - Clicking a track, or Enter on it, plays it; the tracks before it are
     dropped, as the engine's `SkipTo` does.
   - The tracks are one tab stop: Up/Down and Home/End move, Delete removes from Up
-    next, Alt+Up/Alt+Down reorder it, and the Menu key opens the track's menu. The
+    next or the Later list, Alt+Up/Alt+Down reorder within it, and the Menu key
+    opens the track's menu. The
     remove buttons are not tab stops, since Delete does the same.
 - **The queue comes back after a restart**, paused at the saved position: context,
   Up next, history, shuffle and repeat. `PlayerService` saves the engine's snapshot
   in the settings (`playback.queue`, `src/saved_queue.rs`) whenever a track starts
-  and when the window closes, and restores it at start. A save from another version
-  is ignored with a warning.
+  and when the window closes, and restores it at start. The Later list comes back
+  too (format version 2; a version 1 save loads with it empty). A save from an
+  unknown version is ignored with a warning.
 - **Settings → Playback → Output device** lists "System default" and the devices,
   listed off the UI thread each time Settings opens and when the list opens. Up and
   Down change the choice directly; a click or Enter opens the list. The
@@ -1087,6 +1166,15 @@ The Albums page tells apart why it is empty:
 - **Settings → Playback** chooses how shuffle picks: "Fewer repeats" (the engine's
   less-repeats mode) or "Fully random". Volume, shuffle, repeat and the output
   device are saved in the library's settings.
+- **Album shuffle** ("Shuffle albums" on an artist's page and the Albums and Artists
+  pages) plays only its own context in the engine's albums mode, and never changes
+  the saved switch or kind; every other context is sent with them
+  (`PlayerService::saved_shuffle_mode`, which reads the switch from the settings,
+  since the toggle shows on meanwhile). While it plays, `PlayerState.album-shuffle`
+  is true, the shuffle toggle shows on and is named "Shuffle albums". Turning it off
+  gives shuffle off; on again, the Settings kind. Changing the kind in Settings
+  saves it and leaves the albums playing. A queue saved during album shuffle comes
+  back in it. The OS media controls only see shuffle on.
 - **`PlayerService`** sends `Command`s to the engine. A thread forwards the engine's
   `Event`s to the UI thread. Tests replace the engine with a recorder through the
   `PlayerControl` trait.
@@ -1445,10 +1533,11 @@ owned by `LibraryView`) answers the `Favourites` global.
   section's minimum. The Songs table, the queue and the now playing and lyrics
   views have no hearts.
 - **Menus.** Every track menu (track lists, the songs table, the queue, the now
-  playing "…" menu) and every album menu (album cards, the album page's More menu)
-  has "Add to Favourites", or "Remove from Favourites" when every track it acts on
-  is liked; adding likes the rest and keeps the others' times. Menus for several
-  tracks ask just before they open (`prepare-favourites`, `Favourites.prepare-album`),
+  playing "…" menu) and every collection menu (album, artist, playlist and label
+  cards, rows and pages, folder rows; see "Collection menus") has "Add to
+  Favourites", or "Remove from Favourites" when every track it acts on is liked;
+  adding likes the rest and keeps the others' times. Menus for several tracks ask
+  just before they open (`prepare-favourites`, `Favourites.prepare-collection`),
   like labels; the queue and now playing read the row's or the bar's flag.
 - **The Favourites playlist** is the playlist page in a read-only mode
   (`PlaylistDetail.favourites`): a drawn heart for a picture (`FavouritesPicture`,
@@ -1505,7 +1594,8 @@ The agreed decisions are in the
   Repeat One is its own play; Previous late in a track is a seek and stays the
   same play. The player bar's Last.fm mark is about Last.fm only.
 - **Origin:** the engine's `NowPlaying.origin`, the key the app gave the context
-  (`album:12`, `search`, ...), or none for a track taken from Up next.
+  (`album:12`, `search`, ...), the key of where a track added to the end of the
+  queue was added from, or none for a track taken from Up next.
 - **Writing** is one insert on the UI thread per counted play; a failure is logged
   and the play is lost, never playback.
 - **Showing:** the Songs page's Plays, Last played and Added columns, hidden until

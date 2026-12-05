@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { Button, EdgeScroll, FocusRing, IconButton, MenuHost, ScrollArea } from "components.slint";
 import { Glyph } from "icons.slint";
-import { PlayerState, QueueRow, QueueSource } from "player-state.slint";
+import { LaterRow, PlayerState, QueueAt, QueueRow, QueueSource } from "player-state.slint";
 import { Playlists } from "playlist-state.slint";
 import { Labels } from "labels.slint";
 import { Favourites } from "favourites.slint";
@@ -9,7 +9,8 @@ import { Favourites } from "favourites.slint";
 // One track in the queue. A right click asks the panel for the track's menu.
 component QueueLine {
     in property <QueueRow> entry;
-    // Tracks in Up next can be taken out; context tracks only played.
+    // Tracks in Up next and the Later list can be taken out; context tracks only
+    // played.
     in property <bool> removable;
     // The keyboard's current track in the focused list.
     in property <bool> focused;
@@ -164,15 +165,20 @@ component SectionLabel inherits Text {
     overflow: elide;
 }
 
-// The queue: the track playing, Up next, and what follows from the album or list
-// being played. The tracks are one tab stop: Up and Down move, Enter or Space plays,
-// Delete removes from Up next, Alt+Up and Alt+Down reorder it, and the Menu key (or
-// a right click) opens a track's menu, with what applies to that track.
+// The queue: the track playing, Up next, what follows from the album or list being
+// played, and the tracks added to the end of the queue (the Later list), each run
+// under the name of where it was added from. The tracks are one tab stop: Up and
+// Down move, Enter or Space plays, Delete removes from Up next or the Later list,
+// Alt+Up and Alt+Down reorder within them, and the Menu key (or a right click) opens
+// a track's menu, with what applies to that track.
 // The window slides it in and out from its edge.
 export component QueuePanel inherits Rectangle {
     private property <int> up-next-count: PlayerState.up-next.length;
-    private property <int> count: self.up-next-count + PlayerState.upcoming.length;
-    // The keyboard's current track, counted over Up next then the context tracks.
+    private property <int> later-start: self.up-next-count + PlayerState.upcoming.length;
+    private property <int> then-start: self.later-start + PlayerState.later.length;
+    private property <int> count: self.then-start + PlayerState.then.length;
+    // The keyboard's current track, counted over Up next, the context tracks before
+    // the Later list, the Later list and the context tracks after it.
     private property <int> current: 0;
     // An Up next row being dragged, where it is in the list and how tall, and the
     // pointer's window y. The place it would go, and the line that shows it, follow
@@ -199,12 +205,48 @@ export component QueuePanel inherits Rectangle {
         }
     }
 
+    // Moves the current track within Up next or within the Later list.
     function move-current(by: int) {
         let to = root.current + by;
         if root.current < root.up-next-count && to >= 0 && to < root.up-next-count {
             PlayerState.move-in-up-next(root.current, to);
             root.current = to;
+        } else if root.in-later(root.current) && root.in-later(to) {
+            PlayerState.move-in-later(root.current - root.later-start, to - root.later-start);
+            root.current = to;
         }
+    }
+
+    pure function in-later(index: int) -> bool {
+        index >= root.later-start && index < root.then-start
+    }
+
+    // Takes the current track out of Up next or the Later list.
+    function remove-current() {
+        if root.current < root.up-next-count {
+            PlayerState.remove-from-up-next(root.current);
+        } else if root.in-later(root.current) {
+            PlayerState.remove-from-later(root.current - root.later-start);
+        }
+    }
+
+    // The current context track's place among them, `upcoming` then `then`.
+    pure function context-index() -> int {
+        root.current < root.later-start ? root.current - root.up-next-count
+            : root.current - root.then-start + PlayerState.upcoming.length
+    }
+
+    pure function is-context(index: int) -> bool {
+        index >= root.up-next-count && !root.in-later(index)
+    }
+
+    // Names where tracks after the context's end come from, as "Next from" does for
+    // the context; `unnamed` when nothing names it.
+    pure function from(source: QueueSource, name: string, unnamed: string) -> string {
+        source == QueueSource.search ? @tr("Then from your search")
+            : source == QueueSource.songs ? @tr("Then from all songs")
+            : source == QueueSource.favourites ? @tr("Then from {}", Favourites.name)
+            : name != "" ? @tr("Then from {}", name) : unnamed
     }
 
     // The row the menu is for.
@@ -212,7 +254,13 @@ export component QueuePanel inherits Rectangle {
         if root.current < root.up-next-count {
             return PlayerState.up-next[root.current];
         }
-        PlayerState.upcoming[root.current - root.up-next-count]
+        if root.current < root.later-start {
+            return PlayerState.upcoming[root.current - root.up-next-count];
+        }
+        if root.current < root.then-start {
+            return PlayerState.later[root.current - root.later-start].entry;
+        }
+        PlayerState.then[root.current - root.then-start]
     }
     pure function current-path() -> string {
         root.current-row().path
@@ -273,7 +321,7 @@ export component QueuePanel inherits Rectangle {
         }
 
         if root.count == 0: Text {
-            text: @tr("Nothing comes next. Play an album, or choose Play next or Add to queue in the menu of an album card or a track.");
+            text: @tr("Nothing comes next. Play an album, or choose Play next or Add to queue in the menu of a track, an album, an artist, a playlist, a label or a folder.");
             color: Theme.colors.text-muted;
             font-size: Theme.font-small;
             wrap: word-wrap;
@@ -308,37 +356,52 @@ export component QueuePanel inherits Rectangle {
                                     PlayerState.play-queue-entry(root.current);
                                 }
                             }
-                            // Tracks added to Up next can be taken out and reordered.
-                            if root.current < root.up-next-count: MenuItem {
+                            // Tracks added to Up next or the Later list can be taken out and
+                            // reordered within it.
+                            if !root.is-context(root.current): MenuItem {
                                 title: @tr("Remove from queue");
                                 activated => {
-                                    PlayerState.remove-from-up-next(root.current);
+                                    root.remove-current();
                                 }
                             }
-                            if root.current > 0 && root.current < root.up-next-count: MenuItem {
+                            if (root.current > 0 && root.current < root.up-next-count) || (root.in-later(root.current) && root.current > root.later-start): MenuItem {
                                 title: @tr("Move up");
                                 activated => {
                                     root.move-current(-1);
                                 }
                             }
-                            if root.current < root.up-next-count - 1: MenuItem {
+                            if root.current < root.up-next-count - 1 || (root.in-later(root.current) && root.current < root.then-start - 1): MenuItem {
                                 title: @tr("Move down");
                                 activated => {
                                     root.move-current(1);
                                 }
                             }
-                            // Those from the album or list being played can be put into Up
-                            // next; they stay in their place too.
+                            // Those from the album or list being played, or from the Later
+                            // list, can be put into Up next; they stay in their place too.
                             if root.current >= root.up-next-count: MenuItem {
                                 title: @tr("Play next");
                                 activated => {
-                                    PlayerState.queue-upcoming(root.current - root.up-next-count, true);
+                                    if root.in-later(root.current) {
+                                        PlayerState.queue-later(root.current - root.later-start, QueueAt.next);
+                                    } else {
+                                        PlayerState.queue-upcoming(root.context-index(), QueueAt.next);
+                                    }
                                 }
                             }
                             if root.current >= root.up-next-count: MenuItem {
                                 title: @tr("Add to queue");
                                 activated => {
-                                    PlayerState.queue-upcoming(root.current - root.up-next-count, false);
+                                    if root.in-later(root.current) {
+                                        PlayerState.queue-later(root.current - root.later-start, QueueAt.end);
+                                    } else {
+                                        PlayerState.queue-upcoming(root.context-index(), QueueAt.end);
+                                    }
+                                }
+                            }
+                            if root.is-context(root.current): MenuItem {
+                                title: @tr("Add to end of queue");
+                                activated => {
+                                    PlayerState.queue-upcoming(root.context-index(), QueueAt.last);
                                 }
                             }
                             if root.current-row().track-id > 0: MenuItem {
@@ -410,8 +473,8 @@ export component QueuePanel inherits Rectangle {
                                     root.current = root.count - 1;
                                 } else if event.text == Key.Return || event.text == Key.Space {
                                     PlayerState.play-queue-entry(root.current);
-                                } else if event.text == Key.Delete && root.current < root.up-next-count {
-                                    PlayerState.remove-from-up-next(root.current);
+                                } else if event.text == Key.Delete && !root.is-context(root.current) {
+                                    root.remove-current();
                                 } else if event.text == Key.Menu || (event.modifiers.shift && event.text == Key.F10) {
                                     // The menu opens on its own; it needs the current labels first.
                                     Labels.prepare-path(root.current-path());
@@ -487,6 +550,8 @@ export component QueuePanel inherits Rectangle {
                                     text: PlayerState.queue-source == QueueSource.search ? @tr("Next from your search")
                                         : PlayerState.queue-source == QueueSource.songs ? @tr("Next from all songs")
                                         : PlayerState.queue-source == QueueSource.favourites ? @tr("Next from {}", Favourites.name)
+                                        : PlayerState.queue-source == QueueSource.albums ? @tr("Next from shuffled albums")
+                                        : PlayerState.queue-source == QueueSource.artists ? @tr("Next from shuffled artists' albums")
                                         : PlayerState.queue-origin != "" ? @tr("Next from {}", PlayerState.queue-origin) : @tr("Next up");
                                     height: Theme.target-height;
                                     vertical-alignment: bottom;
@@ -501,6 +566,75 @@ export component QueuePanel inherits Rectangle {
                                     }
                                     menu-requested(x, y) => {
                                         root.show-menu(root.up-next-count + index, x, y);
+                                    }
+                                    shown-focused(top, height) => {
+                                        root.ensure-visible(top, height);
+                                    }
+                                }
+
+                                // Context tracks that play before the Later list but are
+                                // not listed.
+                                if PlayerState.upcoming-more > 0: SectionLabel {
+                                    text: @tr("{n} more track" | "{n} more tracks" % PlayerState.upcoming-more);
+                                    font-weight: Theme.weight-regular;
+                                }
+
+                                for row[index] in PlayerState.later: VerticalLayout {
+                                    spacing: Theme.space-xs;
+
+                                    if row.heading: HorizontalLayout {
+                                        padding-top: Theme.space-s;
+                                        spacing: Theme.space-m;
+                                        height: Theme.target-height;
+
+                                        SectionLabel {
+                                            text: root.from(row.source, row.name, @tr("Added to the end"));
+                                            vertical-alignment: bottom;
+                                            horizontal-stretch: 1;
+                                        }
+                                        if index == 0: Button {
+                                            text: @tr("Clear");
+                                            label: @tr("Clear the end of the queue");
+                                            clicked => {
+                                                PlayerState.clear-later();
+                                            }
+                                        }
+                                    }
+                                    QueueLine {
+                                        entry: row.entry;
+                                        removable: true;
+                                        focused: list.has-focus && root.later-start + index == root.current;
+                                        clicked => {
+                                            root.current = root.later-start + index;
+                                            PlayerState.play-queue-entry(root.later-start + index);
+                                        }
+                                        remove => {
+                                            PlayerState.remove-from-later(index);
+                                        }
+                                        menu-requested(x, y) => {
+                                            root.show-menu(root.later-start + index, x, y);
+                                        }
+                                        shown-focused(top, height) => {
+                                            root.ensure-visible(top, height);
+                                        }
+                                    }
+                                }
+
+                                if PlayerState.then.length > 0: SectionLabel {
+                                    text: root.from(PlayerState.queue-source, PlayerState.queue-origin, @tr("After that"));
+                                    height: Theme.target-height;
+                                    vertical-alignment: bottom;
+                                }
+
+                                for row[index] in PlayerState.then: QueueLine {
+                                    entry: row;
+                                    focused: list.has-focus && root.then-start + index == root.current;
+                                    clicked => {
+                                        root.current = root.then-start + index;
+                                        PlayerState.play-queue-entry(root.then-start + index);
+                                    }
+                                    menu-requested(x, y) => {
+                                        root.show-menu(root.then-start + index, x, y);
                                     }
                                     shown-focused(top, height) => {
                                         root.ensure-visible(top, height);

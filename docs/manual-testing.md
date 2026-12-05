@@ -69,6 +69,10 @@ Use an empty `VCMP_HOME`, such as `VCMP_HOME=target/first-start cargo run -p vcm
       page's filter; on any other page it opens Search.
 - [ ] The mouse's back and forward buttons (and Alt+Left/Right) move through the
       sections and album, artist and playlist pages you opened, like a browser.
+- [ ] In Folders, open a few folders, jump to the top with "Music folders" in the
+      path, then press the mouse's back button: it goes back through each folder
+      shown before leaving the section, and the folder you came up from is in
+      view (scroll a long folder first). The forward button goes back down.
 - [ ] With "Update automatically" on, copy an album into the folder, then delete
       it: it appears and disappears without a rescan.
 - [ ] Move an album to another subfolder: a playlist that holds its tracks still
@@ -116,6 +120,13 @@ Use an empty `VCMP_HOME`, such as `VCMP_HOME=target/first-start cargo run -p vcm
       turns to a tick once half of it (or 4 minutes) has played.
 - [ ] Shuffle, "Fewer repeats" and "Fully random": no track comes back before the
       rest have played with Fewer repeats.
+- [ ] "Shuffle albums" on an artist's page, the Albums page (also with a filter
+      typed and a label picked) and the Artists page: albums play whole and in track
+      order, in a different order each time; the queue panel shows it. The shuffle
+      toggle shows on and is named "Shuffle albums"; off continues in album order,
+      on again shuffles tracks. Playing anything else afterwards uses the shuffle
+      setting from before. The OS media widget shows shuffle on meanwhile, and a
+      restart brings the album shuffle back.
 - [ ] Space plays and pauses from anywhere except a text field, also after
       clicking around and after closing the now playing view.
 - [ ] Queue panel in a window narrower than 1000 px: it covers the whole page area
@@ -130,6 +141,16 @@ Use an empty `VCMP_HOME`, such as `VCMP_HOME=target/first-start cargo run -p vcm
       to queue land in the right places; drag an Up next track to another place,
       also past the visible rows (the list scrolls while you hold it at the edge);
       Clear; Delete and Alt+Up/Down on the focused row.
+- [ ] Add to end of queue (#120): play an album, then Add to end of queue on another
+      album card and on a few tracks of the Songs page. The panel lists them after
+      the playing album under "Then from <album>" and "Then from all songs"; they
+      play after its last track, then playback stops. With Repeat All they play
+      after the cycle playing and the album starts over; with true shuffle after as
+      many tracks as the album holds. With Songs (thousands of tracks) playing, the
+      panel shows "N more tracks" and the added ones below it. Their own Clear,
+      remove buttons, Delete and Alt+Up/Down work on them only. Play history
+      (Songs → Plays) counts the added album's tracks for that album. Quit and start
+      again: they are still there.
 - [ ] Quit while paused mid-track and start again: the queue comes back, paused at
       the same position.
 - [ ] Sleep timer: the moon button's menu opens fully inside the window (it sits
@@ -389,6 +410,27 @@ but the `.lrc` files below are yours to add and remove.
       found", and comes back with the folder.
 - [ ] A 780 px wide window with a long title playing: the bar's heart and buttons
       all stay inside.
+
+### Queuing whole collections
+
+- [ ] Right-click an artist card, a playlist card (Favourites too), a label row and
+      a folder row, and open the three-dot menu on an artist, playlist, label and
+      album page: each starts with Play next, Add to queue, Add to end of queue and
+      the favourites entry. Each opens where the pointer is, also in a scrolled
+      list or grid.
+- [ ] The same menus by keyboard: Tab to the grid, list or row, press the Menu key
+      or Shift+F10; on the pages, Enter on the three dots. Arrows and Enter choose
+      an item.
+- [ ] Add to queue on an artist: the queue panel lists their albums' tracks, then
+      their "Appears on" tracks. On a folder with subfolders: each subfolder's
+      tracks in turn, then the folder's own files.
+- [ ] Add to end of queue on a label: the panel's Later heading names the label.
+- [ ] Queue a music folder of more than 500 tracks: a question names how many,
+      with the focus on Cancel. Cancel (or Escape) queues nothing and the focus is
+      back on the folder row; the action button queues them. The same for Add to
+      Favourites on it, and for Ctrl+A in the Songs table then Add to queue.
+- [ ] Favourites' card or page → Remove from Favourites asks even for one track.
+- [ ] A label with no tracks and an unplugged music folder open no menu.
 
 ### Play history **(never seen working)**
 
