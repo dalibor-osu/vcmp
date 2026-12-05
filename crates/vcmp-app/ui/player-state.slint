@@ -36,6 +36,18 @@ export enum Overlay { none, now-playing, lyrics }
 // ("Add to queue"), or the Later list after the context ("Add to end of queue").
 export enum QueueAt { next, end, last }
 
+// What kind of collection a menu queues or likes as a whole.
+export enum CollectionKind { album, artist, playlist, favourites, label, folder }
+
+// A collection a menu acts on: an album, artist, playlist or label by its library
+// id, a folder by its row in the folder browser's list. On a collection's own page
+// (the artist, playlist and label pages' menus) the id is -1: the one open there.
+// The Favourites playlist needs no id.
+export struct Collection {
+    kind: CollectionKind,
+    id: int,
+}
+
 // One track in the queue panel.
 export struct QueueRow {
     title: string,
@@ -189,6 +201,9 @@ export global PlayerState {
     callback queue-upcoming(int, QueueAt);
     // Queues every track of an album (by its id). From an album card's menu.
     callback queue-album(int, QueueAt);
+    // Queues every track of a collection, in its page's order. More than 500
+    // tracks ask first (`Confirmation`).
+    callback queue-collection(Collection, QueueAt);
     callback move-in-up-next(int, int);
     callback clear-up-next();
     // An index into `output-devices`, or -1 for the system default.

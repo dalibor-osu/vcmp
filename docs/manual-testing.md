@@ -397,6 +397,27 @@ but the `.lrc` files below are yours to add and remove.
 - [ ] A 780 px wide window with a long title playing: the bar's heart and buttons
       all stay inside.
 
+### Queuing whole collections
+
+- [ ] Right-click an artist card, a playlist card (Favourites too), a label row and
+      a folder row, and open the three-dot menu on an artist, playlist, label and
+      album page: each starts with Play next, Add to queue, Add to end of queue and
+      the favourites entry. Each opens where the pointer is, also in a scrolled
+      list or grid.
+- [ ] The same menus by keyboard: Tab to the grid, list or row, press the Menu key
+      or Shift+F10; on the pages, Enter on the three dots. Arrows and Enter choose
+      an item.
+- [ ] Add to queue on an artist: the queue panel lists their albums' tracks, then
+      their "Appears on" tracks. On a folder with subfolders: each subfolder's
+      tracks in turn, then the folder's own files.
+- [ ] Add to end of queue on a label: the panel's Later heading names the label.
+- [ ] Queue a music folder of more than 500 tracks: a question names how many,
+      with the focus on Cancel. Cancel (or Escape) queues nothing and the focus is
+      back on the folder row; the action button queues them. The same for Add to
+      Favourites on it, and for Ctrl+A in the Songs table then Add to queue.
+- [ ] Favourites' card or page → Remove from Favourites asks even for one track.
+- [ ] A label with no tracks and an unplugged music folder open no menu.
+
 ### Play history **(never seen working)**
 
 - [ ] Fresh `VCMP_HOME`: Songs shows Title, Artist, Album, Year and Time. Right-click

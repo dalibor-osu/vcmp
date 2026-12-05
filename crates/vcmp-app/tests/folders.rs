@@ -15,7 +15,7 @@ use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, Model, SharedString};
 use vcmp_app::library_view::LibraryView;
 use vcmp_app::player_service::{PlayerControl, PlayerService};
-use vcmp_app::{AppWindow, Page, PlayerState};
+use vcmp_app::{AppWindow, Collection, CollectionKind, Favourites, Page, PlayerState, QueueAt};
 use vcmp_library::Library;
 use vcmp_playback::{Command, Event, QueueView};
 
@@ -246,4 +246,76 @@ fn a_folder_that_lost_its_files_gives_way_to_the_one_above() {
     app.view.reload();
     assert_eq!(app.crumbs(), ["music", "Band"]);
     assert_eq!(app.folders(), [("Studio".to_string(), 2)]);
+}
+
+impl App {
+    /// The tracks and origin of the queue command sent last.
+    fn queued(&self) -> (Vec<PathBuf>, Option<String>) {
+        let sent = std::mem::take(&mut *self.sent.0.borrow_mut());
+        let (entries, origin) = match sent.last() {
+            Some(Command::PlayNext(entries) | Command::AddToQueue(entries)) => (entries, None),
+            Some(Command::AddToEnd { entries, origin }) => (entries, origin.clone()),
+            other => panic!("a queue command was expected, not {other:?}"),
+        };
+        let paths = entries
+            .iter()
+            .map(|entry| PathBuf::from(&*entry.track.id))
+            .collect();
+        (paths, origin)
+    }
+
+    fn queue_folder(&self, row: i32, at: QueueAt) {
+        self.window.global::<PlayerState>().invoke_queue_collection(
+            Collection {
+                kind: CollectionKind::Folder,
+                id: row,
+            },
+            at,
+        );
+    }
+}
+
+#[test]
+fn a_folders_menu_queues_every_track_under_it_as_the_browser_lists_them() {
+    let app = start();
+    app.sent.0.borrow_mut().clear();
+    assert_eq!(app.folders(), [("music".to_string(), 4)]);
+    app.queue_folder(0, QueueAt::Last);
+    let (tracks, origin) = app.queued();
+    let band = app.music.join("Band");
+    // Subfolders before the folder's own files, each by name.
+    assert_eq!(
+        tracks,
+        [
+            band.join("Live").join("1.flac"),
+            band.join("Studio").join("a.flac"),
+            band.join("Studio").join("b.flac"),
+            app.music.join("loose.flac"),
+        ]
+    );
+    assert_eq!(
+        origin,
+        Some(format!("folder:{}", app.music.to_string_lossy()))
+    );
+
+    app.open("music");
+    assert_eq!(app.folders(), [("Band".to_string(), 3)]);
+    app.queue_folder(0, QueueAt::Next);
+    assert_eq!(app.queued().0.len(), 3, "as many as the row counts");
+}
+
+#[test]
+fn a_folders_menu_likes_every_track_under_it() {
+    let app = start();
+    app.open("music");
+    let band = Collection {
+        kind: CollectionKind::Folder,
+        id: 0,
+    };
+    let favourites = app.window.global::<Favourites>();
+    favourites.invoke_prepare_collection(band.clone());
+    assert!(!favourites.get_menu_removes());
+    favourites.invoke_toggle_collection(band.clone());
+    favourites.invoke_prepare_collection(band);
+    assert!(favourites.get_menu_removes(), "all three are liked now");
 }

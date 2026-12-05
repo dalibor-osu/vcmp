@@ -209,9 +209,11 @@ These are the agreed semantics. The pure logic is `Queue`, and the engine drives
     context comes after it.
   - A new context clears the history.
 - **Up next.** "Play next" puts tracks at the front of Up next, and "Add to queue"
-  appends them. Both come from track menus, the queue panel, and album cards' menus
-  (every track of the album, in its order). Up next always plays before the context continues, and survives a new
-  context.
+  appends them. Both come from track menus, the queue panel, and the menus of
+  whole collections: album, artist, playlist and label cards, rows and pages, and
+  folder rows, each with every track in its page's order (ui.md, "Collection
+  menus"). More than 500 tracks at once ask first. Up next always plays before the
+  context continues, and survives a new context.
 - **Later** ("Add to end of queue", `Queue::add_to_end`, issue #120, the
   [spec](specs/2026-12-05-add-to-end-of-queue.md)). The same menus offer it. The
   tracks go into a third list, which plays once the context reaches its end:

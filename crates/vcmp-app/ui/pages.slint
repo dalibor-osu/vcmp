@@ -863,6 +863,7 @@ export component ArtistsPage inherits Rectangle {
             visible: root.artists.length > 0;
             vertical-stretch: 1;
             round: true;
+            collection-menu: true;
             albums: root.artists;
             visible-range-changed(first, count) => {
                 root.range-changed(first, count);
@@ -1059,6 +1060,7 @@ export component PlaylistsPage inherits Rectangle {
             visible: root.playlists.length > 0;
             vertical-stretch: 1;
             playlists: true;
+            collection-menu: true;
             albums: root.playlists;
             visible-range-changed(first, count) => {
                 root.range-changed(first, count);
@@ -1221,6 +1223,7 @@ export component SearchPage inherits Rectangle {
                 if root.artists.length > 0: CardGrid {
                     tiles: root.artists;
                     round: true;
+                    collection-menu: true;
                     label: @tr("Artists");
                     available-width: root.width - 2 * Theme.space-xxl - Theme.space-l;
                     activated(index) => {
@@ -1247,6 +1250,7 @@ export component SearchPage inherits Rectangle {
                 if root.playlists.length > 0: CardGrid {
                     tiles: root.playlists;
                     playlists: true;
+                    collection-menu: true;
                     label: @tr("Playlists");
                     available-width: root.width - 2 * Theme.space-xxl - Theme.space-l;
                     activated(index) => {

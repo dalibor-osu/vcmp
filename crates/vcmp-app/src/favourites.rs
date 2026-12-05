@@ -21,7 +21,7 @@ use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
 use slint::{ComponentHandle, Model, ModelRc};
-use vcmp_library::{AlbumId, Library, Track, TrackId};
+use vcmp_library::{Library, Track, TrackId};
 
 use crate::playlists::PlaylistBrowser;
 use crate::selection::{self, Selectable};
@@ -79,21 +79,6 @@ impl Hearts {
                 hearts.toggle(&[TrackId(i64::from(id))]);
             }
         });
-        let weak = Rc::downgrade(&hearts);
-        state.on_prepare_album(move |album| {
-            if let Some(hearts) = weak.upgrade() {
-                let tracks = hearts.tracks_of_album(album);
-                hearts.prepare(&tracks);
-            }
-        });
-        let weak = Rc::downgrade(&hearts);
-        state.on_toggle_album(move |album| {
-            if let Some(hearts) = weak.upgrade() {
-                let tracks = hearts.tracks_of_album(album);
-                hearts.toggle(&tracks);
-            }
-        });
-
         let weak = Rc::downgrade(&hearts);
         window
             .global::<TrackSelection>()
@@ -209,25 +194,12 @@ impl Hearts {
     }
 
     /// What a menu for these tracks offers.
-    fn prepare(&self, tracks: &[TrackId]) {
+    pub(crate) fn prepare(&self, tracks: &[TrackId]) {
         if let Some(window) = self.window.upgrade() {
             window
                 .global::<Favourites>()
                 .set_menu_removes(all_liked(tracks));
         }
-    }
-
-    /// The tracks an album has now.
-    fn tracks_of_album(&self, album: i32) -> Vec<TrackId> {
-        self.library
-            .album_tracks(AlbumId(i64::from(album)))
-            .unwrap_or_else(|error| {
-                log::error!("could not read the tracks of album {album}: {error}");
-                Vec::new()
-            })
-            .into_iter()
-            .map(|track| track.id)
-            .collect()
     }
 
     /// Every heart on screen shows the liked set: the rows of every list, the player
@@ -261,7 +233,7 @@ impl Hearts {
 }
 
 /// Whether there are tracks and every one is liked.
-fn all_liked(tracks: &[TrackId]) -> bool {
+pub(crate) fn all_liked(tracks: &[TrackId]) -> bool {
     !tracks.is_empty() && tracks.iter().all(|track| liked(*track))
 }
 

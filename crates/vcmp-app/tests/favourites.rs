@@ -17,8 +17,8 @@ use slint::{ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc};
 use vcmp_app::library_view::LibraryView;
 use vcmp_app::player_service::{PlayerControl, PlayerService};
 use vcmp_app::{
-    AppWindow, Favourites, Page, PlayerState, QueueSource, SelectionChange, SongSelection,
-    TrackRow, TrackSelection,
+    AppWindow, Collection, CollectionKind, Favourites, Page, PlayerState, QueueSource,
+    SelectionChange, SongSelection, TrackRow, TrackSelection,
 };
 use vcmp_library::{Library, TrackId};
 use vcmp_playback::{Command, Event, NowPlaying, QueueEntry, QueueView, TrackRef};
@@ -263,15 +263,19 @@ fn an_albums_menu_likes_its_tracks_or_takes_them_out() {
     app.library.like(&[app.id("Two")]).unwrap();
     app.view.hearts().reload();
     let favourites = app.favourites();
-    favourites.invoke_prepare_album(album);
+    let album = Collection {
+        kind: CollectionKind::Album,
+        id: album,
+    };
+    favourites.invoke_prepare_collection(album.clone());
     assert!(!favourites.get_menu_removes(), "some are liked, not all");
-    favourites.invoke_toggle_album(album);
+    favourites.invoke_toggle_collection(album.clone());
     let mut liked = app.liked();
     liked.sort();
     assert_eq!(liked, ["One", "Two"]);
-    favourites.invoke_prepare_album(album);
+    favourites.invoke_prepare_collection(album.clone());
     assert!(favourites.get_menu_removes());
-    favourites.invoke_toggle_album(album);
+    favourites.invoke_toggle_collection(album);
     assert!(app.liked().is_empty());
 }
 

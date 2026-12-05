@@ -17,6 +17,9 @@ use vcmp_library::{
     Album, AlbumId, Artist, ArtistId, Library, PlayStats, Playlist, Track, TrackId, animation,
 };
 
+mod collections;
+pub use collections::CollectionTracks;
+
 use crate::albums::{AlbumBrowser, Card, CoverGrid, Grid, album_initial, cards, initial};
 use crate::days;
 use crate::favourites::{self, Hearts};
@@ -151,6 +154,7 @@ impl LibraryView {
             check,
         });
         view.labels.set_view(Rc::downgrade(&view));
+        view.connect_collection_favourites(window);
         window.global::<SongDates>().set_today(days::today());
         let weak_window = window.as_weak();
         view.day_timer
