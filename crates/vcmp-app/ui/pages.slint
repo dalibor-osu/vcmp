@@ -9,7 +9,7 @@ import { LastfmImportRow, LastfmLoveRow, LastfmRow } from "lastfm-settings.slint
 import { DiscordRow, LyricsOnlineRow, MotionRow, ZoomRow } from "setting-rows.slint";
 import { AccentRow, ThemeFilesRow, ThemeRow, Themes } from "themes.slint";
 import { LastfmState, LastfmStatus } from "lastfm-state.slint";
-import { PlayerState, ShuffleKind } from "player-state.slint";
+import { PlayerState, QueueAt, ShuffleKind } from "player-state.slint";
 import { AlbumGrid, AlbumTile, CardGrid } from "album-grid.slint";
 import { AlbumDetail, AlbumView, TrackList, TrackRow } from "album-page.slint";
 import { ArtistDetail, ArtistView } from "artist-page.slint";
@@ -579,7 +579,7 @@ export component AlbumsPage inherits Rectangle {
     callback back-to-search();
     // Plays the open album from a track (-1: from its start), shuffled or not.
     callback play-album(int, bool);
-    callback queue-album-track(int, bool);
+    callback queue-album-track(int, QueueAt);
     // The library database could not be opened or read.
     in property <bool> library-failed;
     // Narrows the grid to albums whose title or artist holds every typed word.
@@ -689,8 +689,8 @@ export component AlbumsPage inherits Rectangle {
         play(start, shuffle) => {
             root.play-album(start, shuffle);
         }
-        queue-track(index, next) => {
-            root.queue-album-track(index, next);
+        queue-track(index, at) => {
+            root.queue-album-track(index, at);
         }
         album: root.album;
         tracks: root.tracks;
@@ -747,9 +747,9 @@ export component ArtistsPage inherits Rectangle {
     callback album-activated(int);
     callback play-artist(bool);
     callback play-appearance(int);
-    callback queue-appearance(int, bool);
+    callback queue-appearance(int, QueueAt);
     callback play-album(int, bool);
-    callback queue-album-track(int, bool);
+    callback queue-album-track(int, QueueAt);
 
     // Leaves an open artist or album for the grid.
     public function show-grid() {
@@ -899,8 +899,8 @@ export component ArtistsPage inherits Rectangle {
         play-appearance(index) => {
             root.play-appearance(index);
         }
-        queue-appearance(index, next) => {
-            root.queue-appearance(index, next);
+        queue-appearance(index, at) => {
+            root.queue-appearance(index, at);
         }
     }
 
@@ -918,8 +918,8 @@ export component ArtistsPage inherits Rectangle {
         play(start, shuffle) => {
             root.play-album(start, shuffle);
         }
-        queue-track(index, next) => {
-            root.queue-album-track(index, next);
+        queue-track(index, at) => {
+            root.queue-album-track(index, at);
         }
         back => {
             root.close-album();
@@ -952,7 +952,7 @@ export component PlaylistsPage inherits Rectangle {
     // Asks for an M3U file and makes a playlist of it.
     callback import-playlist();
     callback play(int, bool);
-    callback queue-track(int, bool);
+    callback queue-track(int, QueueAt);
     callback remove-track(int);
     callback move-track(int, int);
     callback rename(string);
@@ -1088,8 +1088,8 @@ export component PlaylistsPage inherits Rectangle {
         play(start, shuffle) => {
             root.play(start, shuffle);
         }
-        queue-track(index, next) => {
-            root.queue-track(index, next);
+        queue-track(index, at) => {
+            root.queue-track(index, at);
         }
         remove-track(index) => {
             root.remove-track(index);
@@ -1137,7 +1137,7 @@ export component SearchPage inherits Rectangle {
     callback album-activated(int);
     callback playlist-activated(int);
     callback play-track(int);
-    callback queue-track(int, bool);
+    callback queue-track(int, QueueAt);
 
     public function focus-field() {
         field.focus-text();
@@ -1265,8 +1265,8 @@ export component SearchPage inherits Rectangle {
                     play(index) => {
                         root.play-track(index);
                     }
-                    queue(index, next) => {
-                        root.queue-track(index, next);
+                    queue(index, at) => {
+                        root.queue-track(index, at);
                     }
                     shown-focused(top, height) => {
                         root.ensure-visible(top, height);
@@ -1299,7 +1299,7 @@ export component SongsPage inherits Rectangle {
     callback needed();
     callback sort(SongColumn);
     callback play(int);
-    callback queue(int, bool);
+    callback queue(int, QueueAt);
 
     changed shown => {
         if self.shown {
@@ -1389,8 +1389,8 @@ export component SongsPage inherits Rectangle {
             play(index) => {
                 root.play(index);
             }
-            queue(index, next) => {
-                root.queue(index, next);
+            queue(index, at) => {
+                root.queue(index, at);
             }
         }
     }
@@ -1409,7 +1409,7 @@ export component FoldersPage inherits Rectangle {
     callback open-folder(int);
     callback go-to(int);
     callback play-file(int);
-    callback queue-file(int, bool);
+    callback queue-file(int, QueueAt);
 
     changed shown => {
         if self.shown {
@@ -1451,8 +1451,8 @@ export component FoldersPage inherits Rectangle {
             play-file(index) => {
                 root.play-file(index);
             }
-            queue-file(index, next) => {
-                root.queue-file(index, next);
+            queue-file(index, at) => {
+                root.queue-file(index, at);
             }
         }
     }

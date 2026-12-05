@@ -224,6 +224,22 @@ impl Engine {
                 self.queue.clear_up_next();
                 self.queue_changed();
             }
+            Command::AddToEnd { entries, origin } => {
+                self.queue.add_to_end(entries, origin);
+                self.queue_changed();
+            }
+            Command::RemoveFromLater(index) => {
+                self.queue.remove_later(index);
+                self.queue_changed();
+            }
+            Command::MoveInLater { from, to } => {
+                self.queue.move_later(from, to);
+                self.queue_changed();
+            }
+            Command::ClearLater => {
+                self.queue.clear_later();
+                self.queue_changed();
+            }
             Command::SetShuffle(mode) => {
                 self.queue.set_shuffle(mode);
                 self.queue_changed();

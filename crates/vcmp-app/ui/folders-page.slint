@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { FocusRing, ScrollArea, SectionHeading } from "components.slint";
 import { Glyph, Icon } from "icons.slint";
-import { PlayerState } from "player-state.slint";
+import { PlayerState, QueueAt } from "player-state.slint";
 import { TrackList, TrackRow } from "album-page.slint";
 import { AddFolderButton } from "library-settings.slint";
 
@@ -172,7 +172,7 @@ export component FolderBrowser {
     // Goes to step `n` of the path (-1: the music folders).
     callback go-to(int);
     callback play-file(int);
-    callback queue-file(int, bool);
+    callback queue-file(int, QueueAt);
 
     private property <int> current: 0;
 
@@ -326,8 +326,8 @@ export component FolderBrowser {
                         play(index) => {
                             root.play-file(index);
                         }
-                        queue(index, next) => {
-                            root.queue-file(index, next);
+                        queue(index, at) => {
+                            root.queue-file(index, at);
                         }
                         shown-focused(top, height) => {
                             root.ensure-visible(top, height);

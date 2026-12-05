@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { QueueAt } from "player-state.slint";
 import { Button, FocusRing, IconButton, MenuHost, ScrollArea } from "components.slint";
 import { Glyph, Icon } from "icons.slint";
 import { CoverSearch } from "cover-picker.slint";
@@ -404,7 +405,7 @@ export component TrackLine {
 
 // Tracks as a list that is one tab stop: Up/Down and Home/End move, Enter plays,
 // and the Menu key (or a right click) opens a track's menu: Play now, Play next,
-// Add to queue, Add to Favourites, Add to playlist, Edit tags. A click selects a
+// Add to queue, Add to end of queue, Add to Favourites, Add to playlist, Edit tags. A click selects a
 // track; a double-click or the play button in the number's place plays from it, and
 // the heart beside the time likes it. Several tracks can be
 // selected for the menu: Ctrl+click (Cmd on macOS) or Ctrl+Space toggles one,
@@ -427,7 +428,7 @@ export component TrackList {
     in property <bool> editable;
     callback play(int);
     // Puts a track into Up next: at its front (`next`), or at its end.
-    callback queue(int, bool);
+    callback queue(int, QueueAt);
     callback remove(int);
     // Moves the track at the first position to the second.
     callback reorder(int, int);
@@ -593,13 +594,19 @@ export component TrackList {
                     MenuItem {
                         title: @tr("Play next");
                         activated => {
-                            root.queue(root.current, true);
+                            root.queue(root.current, QueueAt.next);
                         }
                     }
                     MenuItem {
                         title: @tr("Add to queue");
                         activated => {
-                            root.queue(root.current, false);
+                            root.queue(root.current, QueueAt.end);
+                        }
+                    }
+                    MenuItem {
+                        title: @tr("Add to end of queue");
+                        activated => {
+                            root.queue(root.current, QueueAt.last);
                         }
                     }
                     MenuItem {
@@ -812,7 +819,7 @@ export component AlbumView {
     // Plays the album from track `start` (-1: from its beginning, or shuffled).
     callback play(int, bool);
     // Puts a track into Up next: at its front (`next`), or at its end.
-    callback queue-track(int, bool);
+    callback queue-track(int, QueueAt);
 
     public function focus-back() {
         back-button.focus();
@@ -1115,8 +1122,8 @@ export component AlbumView {
                     play(index) => {
                         root.play(index, false);
                     }
-                    queue(index, next) => {
-                        root.queue-track(index, next);
+                    queue(index, at) => {
+                        root.queue-track(index, at);
                     }
                     shown-focused(top, height) => {
                         root.ensure-visible(top, height);

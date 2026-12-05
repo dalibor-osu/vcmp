@@ -16,7 +16,7 @@ use vcmp_app::library_service::{Delivery, LibraryPaths};
 use vcmp_app::library_view::LibraryView;
 use vcmp_app::player_service::{PlayerControl, PlayerService};
 use vcmp_app::tag_editor::TagEditor;
-use vcmp_app::{AppWindow, Page, SongSelection, TagEditorState, TrackSelection};
+use vcmp_app::{AppWindow, Page, QueueAt, SongSelection, TagEditorState, TrackSelection};
 use vcmp_library::Library;
 use vcmp_playback::Command;
 
@@ -204,10 +204,11 @@ fn clicks_select_and_the_play_button_or_a_double_click_plays() {
 
     // The menu's actions take every selected track, in list order.
     app.window
-        .invoke_queue_album_track(app.index("Four"), false);
+        .invoke_queue_album_track(app.index("Four"), QueueAt::End);
     assert_eq!(app.queued(), [2]);
     // A track outside the selection acts alone.
-    app.window.invoke_queue_album_track(app.index("One"), true);
+    app.window
+        .invoke_queue_album_track(app.index("One"), QueueAt::Next);
     assert_eq!(app.queued(), [1]);
 
     app.click("One");
@@ -373,7 +374,7 @@ fn songs_table_rows_are_selected_and_used_together() {
         selection.invoke_change(songs.clone(), four, one, vcmp_app::SelectionChange::Range),
         4
     );
-    app.window.invoke_queue_song(four, true);
+    app.window.invoke_queue_song(four, QueueAt::Next);
     assert_eq!(app.queued(), [4]);
     selection.invoke_add_to_playlist(songs.clone(), one, -1);
     let playlist = app.library.playlists().unwrap().remove(0);

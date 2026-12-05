@@ -301,11 +301,13 @@ left side (`tests/search.rs` checks the Search and artist pages).
 
 An album card's menu (a right click, or the Menu key or Shift+F10 on the current
 card) opens on the Albums page, an artist's albums and Search's albums. It starts
-with Play next and Add to queue, which put every track of the album into Up next
-(`PlayerState.queue-album`, `PlayerService::queue_album`): at its front or its end,
-in the album page's order (`Library::album_tracks`), leaving out tracks whose file
-is gone, as the track menus do. With Up next empty both give the same queue. Below
-them come the labels for every track (see [Labels](#labels)).
+with Play next, Add to queue and Add to end of queue, which put every track of the
+album into the queue (`PlayerState.queue-album`, `PlayerService::queue_album`, a
+`QueueAt`): at the front of Up next, at its end, or into the Later list after the
+context ([playback.md](playback.md#queue)), in the album page's order
+(`Library::album_tracks`), leaving out tracks whose file is gone, as the track menus
+do. With Up next empty the first two give the same queue. Below them come the
+labels for every track (see [Labels](#labels)).
 
 Covers are uploaded as RGBA. With RGB images the GPU renderer converts every cover
 on every frame, which doubled the grid's render time.
@@ -994,9 +996,12 @@ The Albums page tells apart why it is empty:
     double-click, or Enter on it plays the album from there; a click selects it;
   - the track list is one tab stop (Up/Down, Home/End, Enter);
   - a track's menu (right click, or the Menu key on the current track) offers Play
-    now, Play next (front of Up next) and Add to queue (end of Up next);
-- **An album card's menu** offers Play next and Add to queue for the whole album
-  (see [Album grid](#album-grid)).
+    now, Play next (front of Up next), Add to queue (end of Up next) and Add to end
+    of queue (the Later list, after the album or list being played). Every track
+    menu sends the origin its page's Play would (`album:12`, `songs`,
+    `folder:<path>`, ...), which tracks added to the end keep;
+- **An album card's menu** offers the same three for the whole album (see
+  [Album grid](#album-grid)).
   - the playing track gets a play mark and an accent title.
 - **Space** plays and pauses everywhere except while typing in a text field, so
   controls are activated with Enter. Slint routes keys only to the focused element
@@ -1034,21 +1039,31 @@ The Albums page tells apart why it is empty:
     playlist's rows, and the list scrolls the same way while a drag is held near
     its edge.
   - The track menu offers what applies: Play, then Remove, Move up and Move down
-    for tracks added to Up next, or Play next and Add to queue for the album's (or
-    list's) own tracks, which stay in their place too. The engine can't take a
-    track out of the album being played. It shows the track
+    for tracks added to Up next or to the end of the queue (moving within that
+    list), Play next and Add to queue for those at the end, or Play next, Add to
+    queue and Add to end of queue for the album's (or list's) own tracks, which stay
+    in their place too. The engine can't take a track out of the album being played. It shows the track
   playing, Up next (with Clear, and a remove button per track), then "Next from" the
   album being played, at most 100 tracks ahead, as the engine reports them.
+  - The tracks added to the end of the queue (the Later list) follow where they
+    play, each run of one origin under "Then from <name>" ("Added to the end" when
+    nothing names it), with a remove button per track and a Clear of their own on
+    the first heading. Behind a long context, the context part stops at 100 tracks
+    with "N more tracks", so the Later list is always shown. When the context goes
+    on after it (repeat, true shuffle), its tracks follow under "Then from" the
+    context.
   - Clicking a track, or Enter on it, plays it; the tracks before it are
     dropped, as the engine's `SkipTo` does.
   - The tracks are one tab stop: Up/Down and Home/End move, Delete removes from Up
-    next, Alt+Up/Alt+Down reorder it, and the Menu key opens the track's menu. The
+    next or the Later list, Alt+Up/Alt+Down reorder within it, and the Menu key
+    opens the track's menu. The
     remove buttons are not tab stops, since Delete does the same.
 - **The queue comes back after a restart**, paused at the saved position: context,
   Up next, history, shuffle and repeat. `PlayerService` saves the engine's snapshot
   in the settings (`playback.queue`, `src/saved_queue.rs`) whenever a track starts
-  and when the window closes, and restores it at start. A save from another version
-  is ignored with a warning.
+  and when the window closes, and restores it at start. The Later list comes back
+  too (format version 2; a version 1 save loads with it empty). A save from an
+  unknown version is ignored with a warning.
 - **Settings → Playback → Output device** lists "System default" and the devices,
   listed off the UI thread each time Settings opens and when the list opens. Up and
   Down change the choice directly; a click or Enter opens the list. The
@@ -1478,7 +1493,8 @@ The agreed decisions are in the
   Repeat One is its own play; Previous late in a track is a seek and stays the
   same play. The player bar's Last.fm mark is about Last.fm only.
 - **Origin:** the engine's `NowPlaying.origin`, the key the app gave the context
-  (`album:12`, `search`, ...), or none for a track taken from Up next.
+  (`album:12`, `search`, ...), the key of where a track added to the end of the
+  queue was added from, or none for a track taken from Up next.
 - **Writing** is one insert on the UI thread per counted play; a failure is logged
   and the play is lost, never playback.
 - **Showing:** the Songs page's Plays, Last played and Added columns, hidden until

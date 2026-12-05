@@ -203,8 +203,8 @@ These are the agreed semantics. The pure logic is `Queue`, and the engine drives
 - **Context.** Playing an album, playlist or list makes it the *context*.
   - `origin` is the app's own key for it ("album:42"), handed back in `QueueView`.
     `TrackChanged`'s `NowPlaying.origin` carries it too while the context's own
-    track plays, and `None` for a track taken from Up next
-    (`Queue::current_origin`); the app records it with each play in the play
+    track plays, a Later entry's own origin while that plays, and `None` for a
+    track taken from Up next (`Queue::current_origin`); the app records it with each play in the play
     history. It travels with the track change because `QueueChanged` for a new
     context comes after it.
   - A new context clears the history.
@@ -212,11 +212,27 @@ These are the agreed semantics. The pure logic is `Queue`, and the engine drives
   appends them. Both come from track menus, the queue panel, and album cards' menus
   (every track of the album, in its order). Up next always plays before the context continues, and survives a new
   context.
+- **Later** ("Add to end of queue", `Queue::add_to_end`, issue #120, the
+  [spec](specs/2026-12-05-add-to-end-of-queue.md)). The same menus offer it. The
+  tracks go into a third list, which plays once the context reaches its end:
+  - its last track, with repeat off;
+  - the end of the cycle playing, with Repeat All or One; the context then starts
+    its next cycle;
+  - under true shuffle, the end of a pass: as many picks as the context holds,
+    counted from when the context started or true shuffle was turned on
+    (`pass_start`), and on from there;
+  - at once after Up next, when there is no context.
+
+  Up next still plays first. Later keeps the order it was added in: shuffle never
+  applies to it, and each of its tracks plays once (Repeat One replays one while it
+  is current, as any track). Each entry keeps the origin of where it was added from
+  (`LaterEntry`): the key Play would give that page, an agent's for an agent. It
+  survives a new context, and can be reordered, removed and cleared like Up next.
 - **Previous.**
   - It restarts the current track when more than 3 s (`RESTART_THRESHOLD`) of it has
     played, or when there is no history.
   - Otherwise it goes back. The track left behind returns to where it came from: the
-    front of Up next, or the front of the context.
+    front of Up next, of Later, or of the context.
 - **Repeat: off, all or one.** Repeat one replays a track when it ends. Next still
   moves on, and the context wraps around. Repeat is not in the spec; it was added
   because "each track once per cycle" needs a defined end of a cycle.
@@ -224,7 +240,14 @@ These are the agreed semantics. The pure logic is `Queue`, and the engine drives
     context is laid out several cycles ahead. Turning repeat off ends the context
     with the cycle playing, however far it was laid out (`cycle_starts` in
     `src/queue.rs`).
-- **End of the queue.** The player stops, and Play starts the context over.
+- **End of the queue.** The player stops, and Play starts the context over. Later
+  has played out by then.
+- **The view** (`QueueView`) lists, in play order: Up next; the context tracks before
+  Later (`upcoming`, at most 100, the rest counted in `upcoming_more`); Later in
+  full; and, when the context goes on (repeat, true shuffle), its tracks after Later
+  (`then`), up to 100 context tracks in all. With Later empty, `upcoming` is the next
+  100 context tracks as before. `SkipTo` counts over those lists in that order;
+  skipping past `upcoming` drops the unlisted tracks with it.
 - **Stop after the current track** (`Command::StopAfterCurrent`, the sleep timer's
   end). Nothing is prepared after the current track, and a next track already in the
   ring is cut. When the track ends, the queue moves on as usual and the player stops
@@ -245,7 +268,7 @@ These are the agreed semantics. The pure logic is `Queue`, and the engine drives
 
 ### Shuffle
 
-Shuffle applies to the context only. Up next keeps its order.
+Shuffle applies to the context only. Up next and Later keep their order.
 
 **True shuffle.** Every next track is an independent uniform pick from the whole
 context, so a track can come back soon or even straight away, and playback never runs
@@ -288,7 +311,9 @@ The owner's decision (2026-10-17): the queue and position come back after a rest
 paused.
 
 - **Saving.** `Player::snapshot()` returns a `PlaybackSnapshot`: the context, order,
-  history, Up next, shuffle and repeat modes, and the position. It is plain data.
+  history, Up next, Later, the true-shuffle pass start, shuffle and repeat modes, and
+  the position. It is plain data. The saved JSON is version 2 since Later; version 1
+  still loads, with Later empty.
   The app stores it as versioned JSON in the library's settings
   (`crates/vcmp-app/src/saved_queue.rs`) whenever a track starts and on exit.
 - **Restoring.** `Command::Restore(snapshot)` loads it paused at the saved position.

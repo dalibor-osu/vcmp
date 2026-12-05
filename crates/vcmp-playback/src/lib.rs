@@ -48,7 +48,8 @@ pub use player::{
     RESTART_THRESHOLD,
 };
 pub use queue::{
-    Advance, InvalidSnapshot, Queue, QueueSlot, QueueSnapshot, QueueView, RepeatMode, ShuffleMode,
+    Advance, InvalidSnapshot, LaterEntry, Queue, QueueSlot, QueueSnapshot, QueueView, RepeatMode,
+    ShuffleMode,
 };
 pub use ring::Renderer;
 pub use source::{AudioChunk, AudioFormat, Sources, TrackSource, TrackStream};

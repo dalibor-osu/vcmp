@@ -32,6 +32,10 @@ export enum QueueSource { named, search, songs, favourites }
 // lyrics view, one at a time.
 export enum Overlay { none, now-playing, lyrics }
 
+// Where a queue action puts tracks: the front of Up next ("Play next"), its end
+// ("Add to queue"), or the Later list after the context ("Add to end of queue").
+export enum QueueAt { next, end, last }
+
 // One track in the queue panel.
 export struct QueueRow {
     title: string,
@@ -47,6 +51,15 @@ export struct QueueRow {
     track-id: int,
     // The track is among the favourites; the queue has no hearts, its menu says.
     liked: bool,
+}
+
+// One track of the Later list in the queue panel. `heading` marks the first of a run
+// added from one place, named by `source` and `name` as the context is.
+export struct LaterRow {
+    entry: QueueRow,
+    heading: bool,
+    source: QueueSource,
+    name: string,
 }
 
 export global PlayerState {
@@ -129,10 +142,15 @@ export global PlayerState {
     in property <PlayerProblem> problem;
     in property <string> problem-detail;
 
-    // The queue panel: Up next (played first), then what follows from the context,
-    // in play order. `queue-origin` names the context, such as its album title.
+    // The queue panel, in play order: Up next (played first), the context tracks
+    // before the Later list (`upcoming`, with `upcoming-more` not listed), the Later
+    // list, and the context tracks after it (`then`, when the context goes on).
+    // `queue-origin` names the context, such as its album title.
     in property <[QueueRow]> up-next;
     in property <[QueueRow]> upcoming;
+    in property <int> upcoming-more;
+    in property <[LaterRow]> later;
+    in property <[QueueRow]> then;
     in property <string> queue-origin;
     in property <QueueSource> queue-source;
 
@@ -158,15 +176,19 @@ export global PlayerState {
     // Minutes to count down, -1 to stop after the current track, 0 to turn it off.
     callback set-sleep-timer(int);
     callback set-discord(bool);
-    // Plays a queue panel entry, counted over Up next followed by the context tracks.
+    // Plays a queue panel entry, counted over `up-next`, `upcoming`, `later` and
+    // `then` in that order.
     callback play-queue-entry(int);
     callback remove-from-up-next(int);
-    // Puts a context track (by its place among them) into Up next: at its front
-    // (`next`), or at its end.
-    callback queue-upcoming(int, bool);
-    // Puts every track of an album (by its id) into Up next: at its front (`next`),
-    // or at its end. From an album card's menu.
-    callback queue-album(int, bool);
+    // Queues a Later track (by its place in `later`) into Up next.
+    callback queue-later(int, QueueAt);
+    callback remove-from-later(int);
+    callback move-in-later(int, int);
+    callback clear-later();
+    // Queues a context track (by its place among them, `upcoming` then `then`).
+    callback queue-upcoming(int, QueueAt);
+    // Queues every track of an album (by its id). From an album card's menu.
+    callback queue-album(int, QueueAt);
     callback move-in-up-next(int, int);
     callback clear-up-next();
     // An index into `output-devices`, or -1 for the system default.

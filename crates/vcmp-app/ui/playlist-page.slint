@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { QueueAt } from "player-state.slint";
 import { Button, EdgeScroll, IconButton, ScrollArea, TextField } from "components.slint";
 import { Glyph } from "icons.slint";
 import { Confirmation } from "confirmation.slint";
@@ -56,7 +57,7 @@ export component PlaylistView {
     callback back();
     // Plays the playlist from entry `start` (-1: from its beginning, or shuffled).
     callback play(int, bool);
-    callback queue-track(int, bool);
+    callback queue-track(int, QueueAt);
     callback remove-track(int);
     callback move-track(int, int);
     callback rename(string);
@@ -418,8 +419,8 @@ export component PlaylistView {
                     play(index) => {
                         root.play(index, false);
                     }
-                    queue(index, next) => {
-                        root.queue-track(index, next);
+                    queue(index, at) => {
+                        root.queue-track(index, at);
                     }
                     remove(index) => {
                         root.remove-track(index);

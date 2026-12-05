@@ -26,7 +26,8 @@ use vcmp_library::{AlbumId, Library, Track, TrackId};
 use crate::playlists::PlaylistBrowser;
 use crate::selection::{self, Selectable};
 use crate::{
-    AppWindow, Favourites, PlayerState, QueueRow, SongRow, SongSelection, TrackRow, TrackSelection,
+    AppWindow, Favourites, LaterRow, PlayerState, QueueRow, SongRow, SongSelection, TrackRow,
+    TrackSelection,
 };
 
 thread_local! {
@@ -249,6 +250,8 @@ impl Hearts {
         let player = window.global::<PlayerState>();
         refresh(&player.get_up_next());
         refresh(&player.get_upcoming());
+        refresh(&player.get_later());
+        refresh(&player.get_then());
         let playing = player.get_track_id();
         player.set_liked(playing > 0 && liked(TrackId(i64::from(playing))));
         if let Some(playlists) = self.playlists.borrow().upgrade() {
@@ -311,6 +314,18 @@ impl Hearted for QueueRow {
     }
     fn set_liked(&mut self, liked: bool) {
         self.liked = liked;
+    }
+}
+
+impl Hearted for LaterRow {
+    fn track_id(&self) -> i32 {
+        self.entry.track_id
+    }
+    fn liked(&self) -> bool {
+        self.entry.liked
+    }
+    fn set_liked(&mut self, liked: bool) {
+        self.entry.liked = liked;
     }
 }
 

@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { FocusRing, MenuHost } from "components.slint";
 import { Glyph, Icon } from "icons.slint";
-import { PlayerState } from "player-state.slint";
+import { PlayerState, QueueAt } from "player-state.slint";
 import { Playlists } from "playlist-state.slint";
 import { TagEditorState } from "tag-editor.slint";
 import { SelectionChange } from "selection.slint";
@@ -420,7 +420,7 @@ export component SongTable {
     // Plays every song in the table's order, from this one.
     callback play(int);
     // Puts a song into Up next: at its front (`next`), or at its end.
-    callback queue(int, bool);
+    callback queue(int, QueueAt);
 
     private property <bool> labels-column: Labels.all.length > 0 && SongColumns.labels;
     // The Artist column's width, worked out from the title's: the text columns share
@@ -772,13 +772,19 @@ export component SongTable {
                     MenuItem {
                         title: @tr("Play next");
                         activated => {
-                            root.queue(root.current, true);
+                            root.queue(root.current, QueueAt.next);
                         }
                     }
                     MenuItem {
                         title: @tr("Add to queue");
                         activated => {
-                            root.queue(root.current, false);
+                            root.queue(root.current, QueueAt.end);
+                        }
+                    }
+                    MenuItem {
+                        title: @tr("Add to end of queue");
+                        activated => {
+                            root.queue(root.current, QueueAt.last);
                         }
                     }
                     MenuItem {

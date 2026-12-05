@@ -61,13 +61,13 @@ Answers are JSON text; an error is a tool error with a reason the agent can act 
 | `create_playlist`, `rename_playlist`, `add_to_playlist`, `remove_from_playlist`, `move_in_playlist` | Done at once. An unknown playlist or a position past its end is refused, not answered as done, and removing every entry is refused: emptying a playlist is a deletion, which waits for review |
 | `play_tracks` | Plays tracks by id (at most 500) in place of what plays: a queue context of its own, named after the agent in the queue panel ("Next from Claude"). Optional `start_track_id` and `shuffle` (true or false; left out, it stays as it is) |
 | `play_album`, `play_playlist`, `play_label`, `play_artist` | Play these as their pages' play buttons do, with the same queue context and order (an artist: their albums, then their appearances elsewhere). A label by name; a playlist's start by entry position |
-| `queue_tracks` | Puts tracks into Up next, `next` or at the `end` |
+| `queue_tracks` | Queues tracks: `next` (front of Up next), `end` (end of Up next, the default) or `last` (the end of the queue, after the rest of what plays; the queue panel names the agent there) |
 | `playback_control` | Play, pause, toggle, stop, next, previous, seek (`position_seconds`), and `show_window` (brings the window to the front). There is no quit |
-| `edit_queue` | Skip to an entry, remove or move an Up next entry, clear Up next; positions as `get_now_playing` lists them |
+| `edit_queue` | Skip to an entry, remove an Up next or `later` entry, move one within its part, clear Up next or `later`; positions as `get_now_playing` lists them |
 | `set_playback_options` | Shuffle on or off, its kind (`fewer_repeats`, `true_random`), repeat (`off`, `all`, `one`), volume 0 to 100 |
 | `list_output_devices`, `set_output_device` | The devices as Settings lists them (listed afresh, so Settings' list follows), the chosen one and the one playing instead when it is missing; choosing one by name (exactly, else ignoring case), or the system default |
 | `set_sleep_timer` | Off, end of this track, or 1 to 90 minutes |
-| `get_now_playing` | The track, playing, paused or stopped, position, duration, volume, mute, shuffle, repeat, output device, sleep timer, what the queue plays from, Up next and the next tracks (10 by default, at most 100). A context that never ends (repeat all, or `true_random` shuffle) is listed for one pass, as many entries as it holds, with `repeats: true`; the queue itself goes on to its 100, so a one-track context on repeat would otherwise list that track 100 times |
+| `get_now_playing` | The track, playing, paused or stopped, position, duration, volume, mute, shuffle, repeat, output device, sleep timer, what the queue plays from, Up next, the next tracks (10 by default, at most 100) and `later`: the tracks added to the end of the queue, each with where it was added from. A context that never ends (repeat all, or `true_random` shuffle) is listed for one pass, as many entries as it holds, with `repeats: true`; the queue itself goes on to its 100, so a one-track context on repeat would otherwise list that track 100 times |
 
 The play and queue tools read what to play on the server's own connection, so a
 track that can't be played is left out there: one whose file is gone (the library
@@ -192,7 +192,9 @@ client is in [manual-testing.md](manual-testing.md).
   at most 5 seconds (a disk spinning up to open the next file); past that it
   answers anyway, and `get_now_playing` may still show the track before for a
   moment. Choosing the output device and the sleep timer don't wait.
-- Positions in `edit_queue` are those the queue panel shows: Up next and at most
-  100 tracks after it. Earlier tracks (the history) aren't listed.
+- Positions in `edit_queue` are those the queue panel shows: Up next, at most 100
+  tracks after it, then `later`. `later`'s positions follow every upcoming track the
+  panel lists, also those `upcoming_limit` leaves out. Earlier tracks (the history)
+  aren't listed, nor the context's tracks after `later` (repeat, true shuffle).
 - A change waits for the window's event loop to take it; when that takes more than
   30 seconds, the agent is told that VCMP didn't answer in time.
