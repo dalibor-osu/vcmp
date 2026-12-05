@@ -4,7 +4,7 @@
 
 import { Theme } from "theme.slint";
 import { Collection, CollectionKind, PlayerState, QueueAt } from "player-state.slint";
-import { Button, FocusRing, IconButton, MenuHost, ScrollArea } from "components.slint";
+import { Button, FadeCurtain, FocusRing, IconButton, MenuHost, ScrollArea } from "components.slint";
 import { Glyph } from "icons.slint";
 import { Favourites } from "favourites.slint";
 import { Confirmation } from "confirmation.slint";
@@ -567,4 +567,9 @@ export component LabelsPage inherits Rectangle {
             root.queue-track(index, at);
         }
     }
+
+    if root.shown: FadeCurtain { }
+    // Opening a label, or going back to the list, fades the new view in.
+    if root.shown && root.label-open: FadeCurtain { }
+    if root.shown && !root.label-open: FadeCurtain { }
 }
