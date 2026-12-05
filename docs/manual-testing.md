@@ -69,6 +69,10 @@ Use an empty `VCMP_HOME`, such as `VCMP_HOME=target/first-start cargo run -p vcm
       page's filter; on any other page it opens Search.
 - [ ] The mouse's back and forward buttons (and Alt+Left/Right) move through the
       sections and album, artist and playlist pages you opened, like a browser.
+- [ ] In Folders, open a few folders, jump to the top with "Music folders" in the
+      path, then press the mouse's back button: it goes back through each folder
+      shown before leaving the section, and the folder you came up from is in
+      view (scroll a long folder first). The forward button goes back down.
 - [ ] With "Update automatically" on, copy an album into the folder, then delete
       it: it appears and disappears without a rescan.
 - [ ] Move an album to another subfolder: a playlist that holds its tracks still
