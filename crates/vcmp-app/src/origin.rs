@@ -13,6 +13,10 @@ pub enum Origin {
     Search,
     Songs,
     Favourites,
+    /// The albums the Albums page showed, shuffled.
+    Albums,
+    /// The own albums of the artists the Artists page showed, shuffled.
+    Artists,
 }
 
 impl Origin {
@@ -27,6 +31,8 @@ impl Origin {
             Self::Search => "search".into(),
             Self::Songs => "songs".into(),
             Self::Favourites => "favourites".into(),
+            Self::Albums => "albums".into(),
+            Self::Artists => "artists".into(),
         }
     }
 
@@ -35,6 +41,8 @@ impl Origin {
             "search" => return Some(Self::Search),
             "songs" => return Some(Self::Songs),
             "favourites" => return Some(Self::Favourites),
+            "albums" => return Some(Self::Albums),
+            "artists" => return Some(Self::Artists),
             _ => {}
         }
         let (kind, rest) = key.split_once(':')?;
@@ -70,6 +78,8 @@ mod tests {
             (Origin::Search, "search"),
             (Origin::Songs, "songs"),
             (Origin::Favourites, "favourites"),
+            (Origin::Albums, "albums"),
+            (Origin::Artists, "artists"),
         ];
         for (origin, key) in origins {
             assert_eq!(origin.key(), key);

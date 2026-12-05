@@ -1,11 +1,19 @@
 import { Theme } from "theme.slint";
 import { Button, Modal } from "components.slint";
+import { QueueAt } from "player-state.slint";
+import { LastfmState, LastfmStatus } from "lastfm-state.slint";
 
 // The "are you sure?" asked before something that can't be undone, such as deleting
 // a playlist. One question at a time, shown by the window as `ConfirmDialog`. The
 // page that asks remembers it did, calls `ask`, and watches `answers`: when it goes
 // up, `accepted` says whether to go ahead. Either way the page puts the focus back
 // on the button that asked, if it is still there.
+//
+// Rust asks too, before queuing or liking more than 500 tracks at once
+// (`src/confirm.rs`), through the `ask-*` functions below so the words stay in
+// `@tr()`. It learns the answer from `answered`. A menu that may lead to such a
+// question checks `open` right after its action: the question was asked
+// synchronously, and the menu puts the focus back once `answers` goes up.
 export global Confirmation {
     // The dialog is shown.
     out property <bool> open;
@@ -35,7 +43,39 @@ export global Confirmation {
             self.open = false;
             self.accepted = accept;
             self.answers += 1;
+            self.answered(accept);
         }
+    }
+
+    // Every answer, for Rust.
+    callback answered(bool);
+
+    // Before queuing `count` tracks at once.
+    public function ask-queue(count: int, at: QueueAt) {
+        if at == QueueAt.next {
+            self.ask(@tr("Play {n} track next?" | "Play {n} tracks next?" % count), @tr("They play after the current track, before anything else waiting. The queue panel can clear them again."), @tr("Play next"), @tr("Play {n} track next" | "Play {n} tracks next" % count), @tr("Keep the queue as it is"));
+        } else if at == QueueAt.end {
+            self.ask(@tr("Add {n} track to the queue?" | "Add {n} tracks to the queue?" % count), @tr("They play after the tracks already waiting in “Next in queue”, before the rest of what is playing. The queue panel can clear them again."), @tr("Add to queue"), @tr("Add {n} track to the queue" | "Add {n} tracks to the queue" % count), @tr("Keep the queue as it is"));
+        } else {
+            self.ask(@tr("Add {n} track to the end of the queue?" | "Add {n} tracks to the end of the queue?" % count), @tr("They play after the music playing now. The queue panel can clear them again."), @tr("Add to end of queue"), @tr("Add {n} track to the end of the queue" | "Add {n} tracks to the end of the queue" % count), @tr("Keep the queue as it is"));
+        }
+    }
+
+    // Last.fm loves follow hearts: said only where Settings shows "Love on Last.fm".
+    private property <bool> loves-shown: LastfmState.available && LastfmState.status == LastfmStatus.connected;
+
+    // Before liking (`like`) or unliking `count` tracks at once.
+    public function ask-favourites(count: int, like: bool) {
+        if like {
+            self.ask(@tr("Add {n} track to Favourites?" | "Add {n} tracks to Favourites?" % count), self.loves-shown ? @tr("Each one gets a heart, and is loved on Last.fm too while Love on Last.fm is on.") : @tr("Each one gets a heart."), @tr("Add to Favourites"), @tr("Add {n} track to Favourites" | "Add {n} tracks to Favourites" % count), @tr("Keep Favourites as they are"));
+        } else {
+            self.ask(@tr("Remove {n} track from Favourites?" | "Remove {n} tracks from Favourites?" % count), self.loves-shown ? @tr("Each one loses its heart, and is unloved on Last.fm too while Love on Last.fm is on. The tracks stay in your library.") : @tr("Each one loses its heart. The tracks stay in your library."), @tr("Remove from Favourites"), @tr("Remove {n} track from Favourites" | "Remove {n} tracks from Favourites" % count), @tr("Keep Favourites as they are"));
+        }
+    }
+
+    // Before emptying the Favourites playlist, whatever its size.
+    public function ask-clear-favourites(count: int) {
+        self.ask(@tr("Remove the {n} favourite?" | "Remove all {n} favourites?" % count), self.loves-shown ? @tr("Every track in Favourites loses its heart, and is unloved on Last.fm too while Love on Last.fm is on. The tracks stay in your library.") : @tr("Every track in Favourites loses its heart. The tracks stay in your library."), @tr("Remove all"), @tr("Remove the {n} favourite" | "Remove all {n} favourites" % count), @tr("Keep Favourites as they are"));
     }
 }
 

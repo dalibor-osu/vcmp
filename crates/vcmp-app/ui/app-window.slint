@@ -13,7 +13,7 @@ import { Playlists } from "playlist-state.slint";
 import { PlaylistImport, PlaylistImportReport, UnmatchedEntry } from "playlist-import.slint";
 import { LibraryError, LibraryState, ScanPhase, SourceFolder, UnreadableFile } from "library-state.slint";
 import { ProgressBar } from "components.slint";
-import { Overlay, PlayerProblem, PlayerState, PlayState, QueueRow, QueueSource, Repeat, ScrobbleMark, Shuffle, ShuffleKind, SleepTimer } from "player-state.slint";
+import { AlbumShuffle, Collection, CollectionKind, Overlay, PlayerProblem, PlayerState, PlayState, QueueAt, QueueRow, QueueSource, Repeat, ScrobbleMark, Shuffle, ShuffleKind, SleepTimer } from "player-state.slint";
 import { PlayerBar } from "player-bar.slint";
 import { QueuePanel } from "queue-panel.slint";
 import { NowPlayingView } from "now-playing.slint";
@@ -42,7 +42,7 @@ export { AccentTile, ContrastFailure, InvalidThemeFile, ThemeFileProblem, Themes
 export { LabelChoice, LabelDetail, LabelEntry, LabelFilterPage, LabelProblem, Labels, PaletteColour }
 export { AgentState, ChangeEntry, ChangeField, ChangeGroup, ChangeKind, ChangeProblem, ChangeRow, ChangeStatus, ReviewStatus, ServerStatus }
 export { LastfmImport, LastfmProblem, LastfmState, LastfmStatus }
-export { Glyph, IconArt, Overlay, PlayerProblem, PlayerState, PlayState, QueueRow, QueueSource, Repeat, ScrobbleMark, Shuffle, ShuffleKind, SleepTimer }
+export { AlbumShuffle, Collection, CollectionKind, Glyph, IconArt, Overlay, PlayerProblem, PlayerState, PlayState, QueueRow, QueueSource, Repeat, ScrobbleMark, Shuffle, ShuffleKind, SleepTimer }
 export { CoverSearch, CoverSearchStatus, PhotoSearch, PhotoSearchStatus }
 export { CheckList, CheckTab, CheckTrack, CoverlessAlbum, DuplicateBlock, GapBlock, LibraryCheck }
 export { TagChange, TagEditorState, TagEditorStatus, TagFailure, TagFailureReason, TagField, TagMixed, TagProblem, TagValues }
@@ -100,7 +100,7 @@ export component AppWindow inherits Window {
     // Plays everything by the open artist, shuffled or not, or from an appearance.
     callback play-artist(bool);
     callback play-artist-appearance(int);
-    callback queue-artist-appearance(int, bool);
+    callback queue-artist-appearance(int, QueueAt);
     // The Playlists page: its grid, and the playlist open instead of it. Favourites
     // comes first in the grid and the sidebar, so the owner's playlists count from 1
     // there (and from 0 in `Playlists.names`).
@@ -126,7 +126,7 @@ export component AppWindow inherits Window {
     callback move-playlist-track(int, int);
     // Plays the open playlist from an entry (-1: from its start), shuffled or not.
     callback play-playlist(int, bool);
-    callback queue-playlist-track(int, bool);
+    callback queue-playlist-track(int, QueueAt);
     // The Labels section: the open label's page, and what it plays.
     in-out property <bool> label-open;
     in property <LabelDetail> label-detail;
@@ -136,7 +136,7 @@ export component AppWindow inherits Window {
     callback label-activated(int);
     // Plays the open label's tracks from one (-1: from the first), shuffled or not.
     callback play-label(int, bool);
-    callback queue-label-track(int, bool);
+    callback queue-label-track(int, QueueAt);
     // The queue panel is shown beside the page.
     in-out property <bool> queue-open;
     // The library database could not be opened or read.
@@ -150,7 +150,7 @@ export component AppWindow inherits Window {
     // Plays the open album from a track (-1: from its start), shuffled or not.
     callback play-album(int, bool);
     // Puts a track of the open album into Up next: at its front, or at its end.
-    callback queue-album-track(int, bool);
+    callback queue-album-track(int, QueueAt);
     // Search: the typed text, its results, and what can be done with them.
     in-out property <string> search-text;
     in property <[AlbumTile]> search-artists;
@@ -165,7 +165,7 @@ export component AppWindow inherits Window {
     callback search-playlist-activated(int);
     // Plays the found tracks from one of them, or puts one into Up next.
     callback play-search-track(int);
-    callback queue-search-track(int, bool);
+    callback queue-search-track(int, QueueAt);
     // The Songs page: every track, sorted by a column.
     in property <[SongRow]> songs;
     in property <SongColumn> songs-sort-column: SongColumn.artist;
@@ -175,18 +175,20 @@ export component AppWindow inherits Window {
     // A column header was chosen: sort by it, or reverse the order.
     callback sort-songs(SongColumn);
     callback play-song(int);
-    callback queue-song(int, bool);
+    callback queue-song(int, QueueAt);
     // The Folders page: the path from the music folders to the folder shown, its
     // subfolders and its files.
     in property <[string]> folder-crumbs;
     in property <[FolderRow]> folder-rows;
     in property <[TrackRow]> folder-files;
+    // The folder to select in the list: the one the page came from on going up.
+    in property <int> folder-selected;
     callback folders-needed();
     callback open-folder(int);
     // Goes to step `n` of the path (-1: the music folders).
     callback folder-go-to(int);
     callback play-folder-file(int);
-    callback queue-folder-file(int, bool);
+    callback queue-folder-file(int, QueueAt);
     out property <Page> current-page: root.section;
 
     private property <int> shown-albums: SidebarSections.albums ? 1 : 0;
@@ -289,6 +291,9 @@ export component AppWindow inherits Window {
         }
         if page == Page.settings && LibraryCheck.open {
             LibraryCheck.open = false;
+        }
+        if page == Page.folders {
+            root.folder-go-to(-1);
         }
     }
 
@@ -728,8 +733,8 @@ export component AppWindow inherits Window {
                             play-track(index) => {
                                 root.play-search-track(index);
                             }
-                            queue-track(index, next) => {
-                                root.queue-search-track(index, next);
+                            queue-track(index, at) => {
+                                root.queue-search-track(index, at);
                             }
                         }
                         albums-page := AlbumsPage {
@@ -754,8 +759,8 @@ export component AppWindow inherits Window {
                         play-album(start, shuffle) => {
                             root.play-album(start, shuffle);
                         }
-                        queue-album-track(index, next) => {
-                            root.queue-album-track(index, next);
+                        queue-album-track(index, at) => {
+                            root.queue-album-track(index, at);
                         }
                             range-changed(first, count) => {
                                 root.album-range-changed(first, count);
@@ -809,14 +814,14 @@ export component AppWindow inherits Window {
                             play-appearance(index) => {
                                 root.play-artist-appearance(index);
                             }
-                            queue-appearance(index, next) => {
-                                root.queue-artist-appearance(index, next);
+                            queue-appearance(index, at) => {
+                                root.queue-artist-appearance(index, at);
                             }
                             play-album(start, shuffle) => {
                                 root.play-album(start, shuffle);
                             }
-                            queue-album-track(index, next) => {
-                                root.queue-album-track(index, next);
+                            queue-album-track(index, at) => {
+                                root.queue-album-track(index, at);
                             }
                         }
                         playlists-page := PlaylistsPage {
@@ -851,8 +856,8 @@ export component AppWindow inherits Window {
                             play(start, shuffle) => {
                                 root.play-playlist(start, shuffle);
                             }
-                            queue-track(index, next) => {
-                                root.queue-playlist-track(index, next);
+                            queue-track(index, at) => {
+                                root.queue-playlist-track(index, at);
                             }
                             remove-track(index) => {
                                 root.remove-playlist-track(index);
@@ -891,8 +896,8 @@ export component AppWindow inherits Window {
                             play(start, shuffle) => {
                                 root.play-label(start, shuffle);
                             }
-                            queue-track(index, next) => {
-                                root.queue-label-track(index, next);
+                            queue-track(index, at) => {
+                                root.queue-label-track(index, at);
                             }
                         }
                         songs-page := SongsPage {
@@ -916,8 +921,8 @@ export component AppWindow inherits Window {
                             play(index) => {
                                 root.play-song(index);
                             }
-                            queue(index, next) => {
-                                root.queue-song(index, next);
+                            queue(index, at) => {
+                                root.queue-song(index, at);
                             }
                         }
                         FoldersPage {
@@ -927,6 +932,7 @@ export component AppWindow inherits Window {
                             crumbs: root.folder-crumbs;
                             folders: root.folder-rows;
                             files: root.folder-files;
+                            selected: root.folder-selected;
                             needed => {
                                 root.folders-needed();
                             }
@@ -939,8 +945,8 @@ export component AppWindow inherits Window {
                             play-file(index) => {
                                 root.play-folder-file(index);
                             }
-                            queue-file(index, next) => {
-                                root.queue-folder-file(index, next);
+                            queue-file(index, at) => {
+                                root.queue-folder-file(index, at);
                             }
                         }
                         if root.current-page == Page.settings && !LibraryCheck.open: SettingsPage {

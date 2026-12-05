@@ -4,6 +4,7 @@
 
 import { Theme } from "theme.slint";
 import { Glyph, Icon } from "icons.slint";
+import { Collection } from "player-state.slint";
 
 export global Favourites {
     // The playlist's fixed name, in the UI's language.
@@ -11,11 +12,13 @@ export global Favourites {
     // Every track the menu about to open acts on is liked already, so its entry takes
     // them out instead of adding. A menu asks just before it opens; the track lists
     // and the songs table ask through `TrackSelection` and `SongSelection`, by their
-    // rows, an album's menus here.
+    // rows, the menus of a whole album, artist, playlist, label or folder here.
     in property <bool> menu-removes;
-    callback prepare-album(int);
-    // Likes the album's tracks, or takes them all out when all are liked.
-    callback toggle-album(int);
+    callback prepare-collection(Collection);
+    // Likes every track of the collection, or takes them all out when all are liked.
+    // Changing more than 500 tracks asks first (`Confirmation`), and so does taking
+    // every track out of the Favourites playlist.
+    callback toggle-collection(Collection);
     // Likes one track by its library id, or takes it out: a row's heart, the player
     // bar's, and the menus of the queue and the now playing view.
     callback toggle-track(int);

@@ -1,8 +1,8 @@
 //! Back and forward through the places the window showed, as a browser does: the
 //! mouse's back and forward buttons (caught in `src/shortcuts.rs`) and Alt+Left and
 //! Alt+Right. A place is a section on its grid, or the album, artist, playlist or
-//! label page open in it, a section of Settings, or the Library check open in place
-//! of Settings.
+//! label page open in it, a folder open in Folders, a section of Settings, or the
+//! Library check open in place of Settings.
 //!
 //! The window calls `navigated` whenever the section or the page open in it changes,
 //! however that came about (the sidebar, a card, a back button, Escape, a link in the
@@ -10,8 +10,13 @@
 //! about the history. Going back or forward shows the place again through the same
 //! ways a click would; the `navigated` calls that follow find the window where the
 //! history already is, and change nothing.
+//!
+//! A place that cannot be shown as it was (an album removed, a folder that lost its
+//! tracks) leaves the window where it ended up. When that is where the window
+//! already was, the press goes on to the next place, so every press moves.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use slint::ComponentHandle;
@@ -24,7 +29,7 @@ use crate::{AppWindow, LibraryCheck, Page, SettingsNav, SettingsSection};
 /// The most places kept behind.
 const LIMIT: usize = 100;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Place {
     /// A section on its grid (or its only view).
     Section(Page),
@@ -35,6 +40,10 @@ pub enum Place {
     /// A playlist's page, or the favourites'.
     Playlist(PlaylistKey),
     Label(LabelId),
+    /// A folder open in Folders: the path down to it from its music folder, each
+    /// step's full path (one music folder may sit inside another). The list of
+    /// music folders is `Section(Page::Folders)`.
+    Folder(Vec<PathBuf>),
     /// Settings, on one of its sections.
     Settings(SettingsSection),
     /// The Library check, opened from Settings.
@@ -63,6 +72,14 @@ impl History {
         window.on_navigated(move || {
             if let Some(history) = weak.upgrade() {
                 history.navigated();
+            }
+        });
+        // A library change that moved Folders up from a folder that lost its tracks
+        // corrects the place rather than leaving one behind.
+        let weak = Rc::downgrade(&history);
+        history.view.folders().on_corrected(move || {
+            if let Some(history) = weak.upgrade() {
+                history.correct();
             }
         });
         let weak = Rc::downgrade(&history);
@@ -97,6 +114,14 @@ impl History {
                 Place::Playlist(self.view.playlists().shown()?.key)
             }
             Page::Labels if window.get_label_open() => Place::Label(self.view.labels().shown()?.id),
+            Page::Folders => {
+                let path = self.view.folders().path();
+                if path.is_empty() {
+                    Place::Section(Page::Folders)
+                } else {
+                    Place::Folder(path)
+                }
+            }
             Page::Settings if window.global::<LibraryCheck>().get_open() => Place::LibraryCheck,
             Page::Settings => Place::Settings(window.global::<SettingsNav>().get_section()),
             other => Place::Section(other),
@@ -109,7 +134,7 @@ impl History {
         let Some(now) = self.here() else {
             return;
         };
-        let left = self.here.replace(now);
+        let left = self.here.replace(now.clone());
         if left != now {
             let mut back = self.back.borrow_mut();
             back.push(left);
@@ -120,24 +145,39 @@ impl History {
         }
     }
 
+    /// Where the window is, after something other than the user moved it.
+    fn correct(&self) {
+        if let Some(now) = self.here() {
+            *self.here.borrow_mut() = now;
+        }
+    }
+
     /// Shows the place before this one.
     pub fn back(&self) {
-        let Some(place) = self.back.borrow_mut().pop() else {
-            return;
-        };
-        let left = self.here.replace(place);
-        self.forward.borrow_mut().push(left);
-        self.show(place);
+        self.step(&self.back, &self.forward);
     }
 
     /// Shows the place gone back from.
     pub fn forward(&self) {
-        let Some(place) = self.forward.borrow_mut().pop() else {
-            return;
-        };
-        let left = self.here.replace(place);
-        self.back.borrow_mut().push(left);
-        self.show(place);
+        self.step(&self.forward, &self.back);
+    }
+
+    /// Shows the next place `from`, and keeps the one left `to` go the other way.
+    /// A place that ends up where the window already is (a folder gone, whose
+    /// nearest parent is the folder shown) is passed over.
+    fn step(&self, from: &RefCell<Vec<Place>>, to: &RefCell<Vec<Place>>) {
+        let left = self.here.borrow().clone();
+        loop {
+            let Some(place) = from.borrow_mut().pop() else {
+                return;
+            };
+            *self.here.borrow_mut() = place.clone();
+            self.show(place);
+            if *self.here.borrow() != left {
+                to.borrow_mut().push(left);
+                return;
+            }
+        }
     }
 
     fn show(&self, place: Place) {
@@ -167,6 +207,12 @@ impl History {
             Place::Label(label) => {
                 window.invoke_show_section(Page::Labels);
                 self.view.labels().open(label);
+            }
+            // Not through `show-section`, which sends Folders to its top: the page
+            // goes straight to the folder, so going up selects the one it came from.
+            Place::Folder(path) => {
+                self.view.folders().open(path);
+                window.set_section(Page::Folders);
             }
             Place::Settings(settings_section) => {
                 window.global::<SettingsNav>().invoke_show(settings_section);

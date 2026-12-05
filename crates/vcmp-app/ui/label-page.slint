@@ -3,7 +3,11 @@
 // track's menu (labels.slint).
 
 import { Theme } from "theme.slint";
-import { Button, FocusRing, ScrollArea } from "components.slint";
+import { Collection, CollectionKind, PlayerState, QueueAt } from "player-state.slint";
+import { Button, FocusRing, IconButton, MenuHost, ScrollArea } from "components.slint";
+import { Glyph } from "icons.slint";
+import { Favourites } from "favourites.slint";
+import { Confirmation } from "confirmation.slint";
 import { BackButton, TrackList, TrackRow } from "album-page.slint";
 import { LabelDot, LabelEntry, Labels } from "labels.slint";
 
@@ -19,10 +23,24 @@ export struct LabelDetail {
 }
 
 // A label in the Labels section's list: its dot, name and number of tracks. Opens
-// the label's page.
+// the label's page; a right click or the Menu key opens the list's menu for it.
 component LabelLine {
     in property <LabelEntry> label;
     callback activated();
+    // A right click, at this window position; the list opens its menu there.
+    callback menu-requested(length, length);
+    // The Menu key: the list's menu, which opens on its own, is about to show.
+    callback menu-key();
+    // Takes the keyboard focus when this turns true, then says so with `took-focus`.
+    in property <bool> take-focus;
+    callback took-focus();
+
+    changed take-focus => {
+        if self.take-focus {
+            focus.focus();
+            root.took-focus();
+        }
+    }
 
     min-height: Theme.target-height + Theme.space-s;
     accessible-role: button;
@@ -75,6 +93,11 @@ component LabelLine {
             Theme.keyboard-navigation = false;
             root.activated();
         }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.down {
+                root.menu-requested(root.absolute-position.x + self.mouse-x, root.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 
     focus := FocusScope {
@@ -88,6 +111,9 @@ component LabelLine {
             if event.text == Key.Return || event.text == Key.Space {
                 root.activated();
                 return accept;
+            }
+            if event.text == Key.Menu || (event.modifiers.shift && event.text == Key.F10) {
+                root.menu-key();
             }
             reject
         }
@@ -109,10 +135,21 @@ export component LabelView {
     callback back();
     // Plays the label's tracks from `start` (-1: from the first, or shuffled).
     callback play(int, bool);
-    callback queue-track(int, bool);
+    callback queue-track(int, QueueAt);
 
     public function focus-back() {
         back-button.focus();
+    }
+
+    // A question about many tracks, asked from the menu: the menu's button takes the
+    // focus back once it is answered.
+    private property <bool> asked-many;
+    private property <Collection> whole: { kind: CollectionKind.label, id: -1 };
+
+    // Every track of the label into the queue.
+    function queue-whole(at: QueueAt) {
+        PlayerState.queue-collection(root.whole, at);
+        root.asked-many = Confirmation.open;
     }
 
     // Scrolls so the row at window y `top` with `height` is inside the view.
@@ -230,6 +267,59 @@ export component LabelView {
                                     root.play(-1, true);
                                 }
                             }
+
+                            // Every track of the label into the queue or the
+                            // favourites; the menu opens below the button.
+                            if root.tracks.length > 0: actions := ContextMenuArea {
+                                width: Theme.target-height;
+                                height: Theme.target-height;
+
+                                Menu {
+                                    MenuItem {
+                                        title: @tr("Play next");
+                                        activated => {
+                                            root.queue-whole(QueueAt.next);
+                                        }
+                                    }
+                                    MenuItem {
+                                        title: @tr("Add to queue");
+                                        activated => {
+                                            root.queue-whole(QueueAt.end);
+                                        }
+                                    }
+                                    MenuItem {
+                                        title: @tr("Add to end of queue");
+                                        activated => {
+                                            root.queue-whole(QueueAt.last);
+                                        }
+                                    }
+                                    MenuItem {
+                                        title: Favourites.entry(Favourites.menu-removes);
+                                        activated => {
+                                            Favourites.toggle-collection(root.whole);
+                                            root.asked-many = Confirmation.open;
+                                        }
+                                    }
+                                }
+
+                                more := IconButton {
+                                    // The button is only there with the menu, so it
+                                    // takes the focus back itself.
+                                    property <int> answers: Confirmation.answers;
+                                    changed answers => {
+                                        if root.asked-many {
+                                            root.asked-many = false;
+                                            self.focus();
+                                        }
+                                    }
+                                    glyph: Glyph.more;
+                                    label: @tr("More for {}", root.label.name);
+                                    clicked => {
+                                        Favourites.prepare-collection(root.whole);
+                                        actions.show({ x: 0, y: self.height });
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -259,8 +349,8 @@ export component LabelView {
                     play(index) => {
                         root.play(index, false);
                     }
-                    queue(index, next) => {
-                        root.queue-track(index, next);
+                    queue(index, at) => {
+                        root.queue-track(index, at);
                     }
                     shown-focused(top, height) => {
                         root.ensure-visible(top, height);
@@ -282,10 +372,41 @@ export component LabelsPage inherits Rectangle {
     // Opens label `n` of `Labels.all`.
     callback activated(int);
     callback play(int, bool);
-    callback queue-track(int, bool);
+    callback queue-track(int, QueueAt);
 
     public function close-label() {
         root.label-open = false;
+    }
+
+    // The label whose menu is open, by its place in `Labels.all`.
+    private property <int> menu-index: -1;
+    // A question about many tracks is open: the focus comes back to the label's row.
+    private property <bool> asked;
+    private property <int> answers: Confirmation.answers;
+
+    // The row that takes the focus back, or -1.
+    private property <int> refocus: -1;
+
+    changed answers => {
+        if root.asked {
+            root.asked = false;
+            root.refocus = root.menu-index;
+        }
+    }
+
+    // What the menu of label `index` shows.
+    function prepare-menu(index: int) {
+        root.menu-index = index;
+        Favourites.prepare-collection(root.collection(index));
+    }
+
+    function collection(index: int) -> Collection {
+        { kind: CollectionKind.label, id: Labels.all[index].id }
+    }
+
+    function queue(at: QueueAt) {
+        PlayerState.queue-collection(root.collection(root.menu-index), at);
+        root.asked = Confirmation.open;
     }
 
     changed label-open => {
@@ -352,16 +473,77 @@ export component LabelsPage inherits Rectangle {
                 padding-left: Theme.space-xxl - Theme.space-l;
                 padding-right: Theme.space-xxl - Theme.space-l;
                 padding-bottom: Theme.space-xxl;
-                spacing: Theme.space-xs;
                 alignment: start;
-                accessible-role: list;
-                accessible-label: @tr("Labels");
 
-                for label[index] in Labels.all: LabelLine {
+                // A label's menu: every track holding it into the queue or the
+                // favourites. In a MenuHost, so the pointer is read right while the
+                // menu is open.
+                host := MenuHost {
                     max-width: Theme.column-max-width;
-                    label: label;
-                    activated => {
-                        root.activated(index);
+                    min-height: menu.min-height;
+                    preferred-height: menu.preferred-height;
+                    max-height: menu.max-height;
+
+                    menu := ContextMenuArea {
+                        x: host.shift-x;
+                        y: host.shift-y;
+                        width: host.width;
+                        height: host.height;
+                        enabled: root.menu-index >= 0 && root.menu-index < Labels.all.length && Labels.all[root.menu-index].count > 0;
+
+                        Menu {
+                            MenuItem {
+                                title: @tr("Play next");
+                                activated => {
+                                    root.queue(QueueAt.next);
+                                }
+                            }
+                            MenuItem {
+                                title: @tr("Add to queue");
+                                activated => {
+                                    root.queue(QueueAt.end);
+                                }
+                            }
+                            MenuItem {
+                                title: @tr("Add to end of queue");
+                                activated => {
+                                    root.queue(QueueAt.last);
+                                }
+                            }
+                            MenuItem {
+                                title: Favourites.entry(Favourites.menu-removes);
+                                activated => {
+                                    Favourites.toggle-collection(root.collection(root.menu-index));
+                                    root.asked = Confirmation.open;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: Theme.space-xs;
+                            accessible-role: list;
+                            accessible-label: @tr("Labels");
+
+                            for label[index] in Labels.all: LabelLine {
+                                label: label;
+                                take-focus: root.refocus == index;
+                                activated => {
+                                    root.activated(index);
+                                }
+                                menu-key => {
+                                    root.prepare-menu(index);
+                                }
+                                menu-requested(x, y) => {
+                                    if label.count > 0 {
+                                        root.prepare-menu(index);
+                                        menu.show({ x: x - menu.absolute-position.x, y: y - menu.absolute-position.y });
+                                    }
+                                }
+                                took-focus => {
+                                    root.refocus = -1;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -381,8 +563,8 @@ export component LabelsPage inherits Rectangle {
         play(start, shuffle) => {
             root.play(start, shuffle);
         }
-        queue-track(index, next) => {
-            root.queue-track(index, next);
+        queue-track(index, at) => {
+            root.queue-track(index, at);
         }
     }
 }

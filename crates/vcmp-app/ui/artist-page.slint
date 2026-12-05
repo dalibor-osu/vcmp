@@ -1,7 +1,9 @@
 import { Theme } from "theme.slint";
 import { Button, IconButton, ScrollArea, SectionHeading, TextLink } from "components.slint";
 import { Glyph } from "icons.slint";
-import { PlayerState } from "player-state.slint";
+import { AlbumShuffle, Collection, CollectionKind, PlayerState, QueueAt } from "player-state.slint";
+import { Favourites } from "favourites.slint";
+import { Confirmation } from "confirmation.slint";
 import { AlbumTile, CardGrid } from "album-grid.slint";
 import { BackButton, TrackList, TrackRow } from "album-page.slint";
 import { PhotoSearch } from "photo-picker.slint";
@@ -45,10 +47,21 @@ export component ArtistView {
     // Plays the same list from an appearance.
     callback play-appearance(int);
     // Puts an appearance into Up next: at its front (`next`), or at its end.
-    callback queue-appearance(int, bool);
+    callback queue-appearance(int, QueueAt);
 
     public function focus-back() {
         back-button.focus();
+    }
+
+    // A question about many tracks, asked from the menu below: the menu's button
+    // takes the focus back once it is answered.
+    private property <bool> asked-many;
+    private property <Collection> whole: { kind: CollectionKind.artist, id: -1 };
+
+    // Every track of the page's collection into the queue.
+    function queue-whole(at: QueueAt) {
+        PlayerState.queue-collection(root.whole, at);
+        root.asked-many = Confirmation.open;
     }
 
     // The picture as large as the page allows beside the details.
@@ -231,13 +244,49 @@ export component ArtistView {
                                 }
                             }
 
-                            // The ways to change the picture, used now and then; the
-                            // menu opens below the button.
+                            // Their own albums in random order, each played through.
+                            if root.artist.album-count > 0: Button {
+                                text: @tr("Shuffle albums");
+                                label: @tr("Shuffle the albums of {}", root.artist.name);
+                                clicked => {
+                                    PlayerState.shuffle-albums(AlbumShuffle.artist);
+                                }
+                            }
+
+                            // Everything by the artist into the queue or the
+                            // favourites, and the ways to change the picture, used now
+                            // and then; the menu opens below the button.
                             actions := ContextMenuArea {
                                 width: Theme.target-height;
                                 height: Theme.target-height;
 
                                 Menu {
+                                    if root.artist.track-count > 0: MenuItem {
+                                        title: @tr("Play next");
+                                        activated => {
+                                            root.queue-whole(QueueAt.next);
+                                        }
+                                    }
+                                    if root.artist.track-count > 0: MenuItem {
+                                        title: @tr("Add to queue");
+                                        activated => {
+                                            root.queue-whole(QueueAt.end);
+                                        }
+                                    }
+                                    if root.artist.track-count > 0: MenuItem {
+                                        title: @tr("Add to end of queue");
+                                        activated => {
+                                            root.queue-whole(QueueAt.last);
+                                        }
+                                    }
+                                    if root.artist.track-count > 0: MenuItem {
+                                        title: Favourites.entry(Favourites.menu-removes);
+                                        activated => {
+                                            Favourites.toggle-collection(root.whole);
+                                            root.asked-many = Confirmation.open;
+                                        }
+                                    }
+                                    if root.artist.track-count > 0: MenuSeparator { }
                                     if PhotoSearch.available: MenuItem {
                                         title: @tr("Find photo online");
                                         activated => {
@@ -258,10 +307,20 @@ export component ArtistView {
                                     }
                                 }
 
-                                IconButton {
+                                more := IconButton {
+                                    // The button is only there with the menu, so it
+                                    // takes the focus back itself.
+                                    property <int> answers: Confirmation.answers;
+                                    changed answers => {
+                                        if root.asked-many {
+                                            root.asked-many = false;
+                                            self.focus();
+                                        }
+                                    }
                                     glyph: Glyph.more;
                                     label: @tr("More for {}", root.artist.name);
                                     clicked => {
+                                        Favourites.prepare-collection(root.whole);
                                         actions.show({ x: 0, y: self.height });
                                     }
                                 }
@@ -305,8 +364,8 @@ export component ArtistView {
                     play(index) => {
                         root.play-appearance(index);
                     }
-                    queue(index, next) => {
-                        root.queue-appearance(index, next);
+                    queue(index, at) => {
+                        root.queue-appearance(index, at);
                     }
                     shown-focused(top, height) => {
                         root.ensure-visible(top, height);

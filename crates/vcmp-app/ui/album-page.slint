@@ -1,4 +1,6 @@
 import { Theme } from "theme.slint";
+import { CollectionKind, PlayerState, QueueAt } from "player-state.slint";
+import { Confirmation } from "confirmation.slint";
 import { Button, FocusRing, IconButton, MenuHost, ScrollArea } from "components.slint";
 import { Glyph, Icon } from "icons.slint";
 import { CoverSearch } from "cover-picker.slint";
@@ -404,7 +406,7 @@ export component TrackLine {
 
 // Tracks as a list that is one tab stop: Up/Down and Home/End move, Enter plays,
 // and the Menu key (or a right click) opens a track's menu: Play now, Play next,
-// Add to queue, Add to Favourites, Add to playlist, Edit tags. A click selects a
+// Add to queue, Add to end of queue, Add to Favourites, Add to playlist, Edit tags. A click selects a
 // track; a double-click or the play button in the number's place plays from it, and
 // the heart beside the time likes it. Several tracks can be
 // selected for the menu: Ctrl+click (Cmd on macOS) or Ctrl+Space toggles one,
@@ -427,11 +429,24 @@ export component TrackList {
     in property <bool> editable;
     callback play(int);
     // Puts a track into Up next: at its front (`next`), or at its end.
-    callback queue(int, bool);
+    callback queue(int, QueueAt);
     callback remove(int);
     // Moves the track at the first position to the second.
     callback reorder(int, int);
     callback shown-focused(length, length);
+
+    // Queuing more than 500 tracks asks first: the list takes the focus back once
+    // the question is answered.
+    private property <bool> asked-many;
+    private property <int> many-answers: Confirmation.answers;
+
+    changed many-answers => {
+        if root.asked-many {
+            root.asked-many = false;
+            list.focus();
+        }
+    }
+
     // A row is being dragged, and the pointer's window y.
     out property <bool> dragging: root.drag-from >= 0;
     out property <length> drag-y;
@@ -593,13 +608,22 @@ export component TrackList {
                     MenuItem {
                         title: @tr("Play next");
                         activated => {
-                            root.queue(root.current, true);
+                            root.queue(root.current, QueueAt.next);
+                            root.asked-many = Confirmation.open;
                         }
                     }
                     MenuItem {
                         title: @tr("Add to queue");
                         activated => {
-                            root.queue(root.current, false);
+                            root.queue(root.current, QueueAt.end);
+                            root.asked-many = Confirmation.open;
+                        }
+                    }
+                    MenuItem {
+                        title: @tr("Add to end of queue");
+                        activated => {
+                            root.queue(root.current, QueueAt.last);
+                            root.asked-many = Confirmation.open;
                         }
                     }
                     MenuItem {
@@ -794,6 +818,16 @@ export component TrackList {
 // One album: its cover and details, then its tracks grouped by disc. An album
 // without a cover offers to find one online.
 export component AlbumView {
+    // A question about many tracks, asked from the menu below: the menu's button
+    // takes the focus back once it is answered.
+    private property <bool> asked-many;
+
+    // Every track of the page's collection into the queue.
+    function queue-whole(at: QueueAt) {
+        PlayerState.queue-album(root.album.id, at);
+        root.asked-many = Confirmation.open;
+    }
+
     in property <AlbumDetail> album;
     // The names shown: an Unknown album's are words of the UI, not tags.
     private property <string> shown-title: root.album.unknown ? @tr("Unknown") : root.album.title;
@@ -812,7 +846,7 @@ export component AlbumView {
     // Plays the album from track `start` (-1: from its beginning, or shuffled).
     callback play(int, bool);
     // Puts a track into Up next: at its front (`next`), or at its end.
-    callback queue-track(int, bool);
+    callback queue-track(int, QueueAt);
 
     public function focus-back() {
         back-button.focus();
@@ -1001,6 +1035,25 @@ export component AlbumView {
                                 height: Theme.target-height;
 
                                 Menu {
+                                    MenuItem {
+                                        title: @tr("Play next");
+                                        activated => {
+                                            root.queue-whole(QueueAt.next);
+                                        }
+                                    }
+                                    MenuItem {
+                                        title: @tr("Add to queue");
+                                        activated => {
+                                            root.queue-whole(QueueAt.end);
+                                        }
+                                    }
+                                    MenuItem {
+                                        title: @tr("Add to end of queue");
+                                        activated => {
+                                            root.queue-whole(QueueAt.last);
+                                        }
+                                    }
+                                    MenuSeparator { }
                                     if !root.album.has-cover && !root.album.unknown: MenuItem {
                                         title: @tr("Find cover online");
                                         activated => {
@@ -1026,7 +1079,8 @@ export component AlbumView {
                                     MenuItem {
                                         title: Favourites.entry(Favourites.menu-removes);
                                         activated => {
-                                            Favourites.toggle-album(root.album.id);
+                                            Favourites.toggle-collection({ kind: CollectionKind.album, id: root.album.id });
+                                            root.asked-many = Confirmation.open;
                                         }
                                     }
                                     // The whole album into a playlist.
@@ -1076,12 +1130,21 @@ export component AlbumView {
                                     }
                                 }
 
-                                IconButton {
+                                more := IconButton {
+                                    // The button is only there with the menu, so it
+                                    // takes the focus back itself.
+                                    property <int> answers: Confirmation.answers;
+                                    changed answers => {
+                                        if root.asked-many {
+                                            root.asked-many = false;
+                                            self.focus();
+                                        }
+                                    }
                                     glyph: Glyph.more;
                                     label: @tr("More for {}", root.shown-title);
                                     clicked => {
                                         Labels.prepare-album(root.album.id);
-                                        Favourites.prepare-album(root.album.id);
+                                        Favourites.prepare-collection({ kind: CollectionKind.album, id: root.album.id });
                                         actions.show({ x: 0, y: self.height });
                                     }
                                 }
@@ -1115,8 +1178,8 @@ export component AlbumView {
                     play(index) => {
                         root.play(index, false);
                     }
-                    queue(index, next) => {
-                        root.queue-track(index, next);
+                    queue(index, at) => {
+                        root.queue-track(index, at);
                     }
                     shown-focused(top, height) => {
                         root.ensure-visible(top, height);

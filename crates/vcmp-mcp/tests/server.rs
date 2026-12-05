@@ -17,8 +17,8 @@ use vcmp_library::{
 };
 use vcmp_mcp::Changes;
 use vcmp_mcp::{
-    Context, Control, Options, OutputDevices, Play, PlayState, Playback, PlaylistEdit, Repeat,
-    Server, ServerConfig, ShuffleKind, SleepTimer, Status, relay,
+    Context, Control, Later, Options, OutputDevices, Play, PlayState, Playback, PlaylistEdit,
+    QueueAt, Repeat, Server, ServerConfig, ShuffleKind, SleepTimer, Status, relay,
 };
 
 const FIXTURE: &str = concat!(
@@ -94,7 +94,7 @@ impl Changes for Direct {
 enum Asked {
     /// The tracks by id, the context, the start and shuffle.
     Play(Vec<i64>, Context, Option<usize>, Option<bool>),
-    Queue(Vec<i64>, bool),
+    Queue(Vec<i64>, QueueAt, Context),
     Control(Control),
     Options(Options),
     Device(Option<String>),
@@ -127,10 +127,16 @@ impl Playback for Recorder {
         self.ask(Asked::Play(ids, play.context, play.start, play.shuffle))
     }
 
-    fn queue(&self, tracks: Vec<vcmp_library::Track>, next: bool) -> Result<(), String> {
+    fn queue(
+        &self,
+        tracks: Vec<vcmp_library::Track>,
+        at: QueueAt,
+        from: Context,
+    ) -> Result<(), String> {
         self.ask(Asked::Queue(
             tracks.iter().map(|track| track.id.0).collect(),
-            next,
+            at,
+            from,
         ))
     }
 
@@ -1110,11 +1116,17 @@ fn agents_play_tracks_and_hear_which_were_left_out_and_why() {
     session
         .call("queue_tracks", json!({ "track_ids": [a.0] }))
         .unwrap();
+    let last = session
+        .call("queue_tracks", json!({ "track_ids": [a.0], "at": "last" }))
+        .unwrap();
+    assert_eq!(last["at"], "last");
+    let agent = || Context::Agent("test-agent".into());
     assert_eq!(
         setup.player.take(),
         [
-            Asked::Queue(vec![a.0], true),
-            Asked::Queue(vec![a.0], false)
+            Asked::Queue(vec![a.0], QueueAt::Next, agent()),
+            Asked::Queue(vec![a.0], QueueAt::End, agent()),
+            Asked::Queue(vec![a.0], QueueAt::Last, agent()),
         ]
     );
 }
@@ -1226,11 +1238,19 @@ fn agents_press_the_players_buttons_and_set_its_options() {
     session
         .call("edit_queue", json!({ "action": "clear_up_next" }))
         .unwrap();
+    session
+        .call("edit_queue", json!({ "action": "remove", "position": 4 }))
+        .unwrap();
+    session
+        .call("edit_queue", json!({ "action": "clear_later" }))
+        .unwrap();
     assert_eq!(
         setup.player.take(),
         [
-            Asked::Control(Control::MoveInUpNext { from: 2, to: 0 }),
+            Asked::Control(Control::Move { from: 2, to: 0 }),
             Asked::Control(Control::ClearUpNext),
+            Asked::Control(Control::Remove(4)),
+            Asked::Control(Control::ClearLater),
         ]
     );
 
@@ -1322,6 +1342,7 @@ fn now_playing_names_the_tracks_and_what_they_play_from() {
         muted: false,
         shuffle: true,
         shuffle_kind: ShuffleKind::FewerRepeats,
+        album_shuffle: false,
         repeat: Repeat::All,
         output: OutputDevices {
             devices: Vec::new(),
@@ -1332,6 +1353,17 @@ fn now_playing_names_the_tracks_and_what_they_play_from() {
         context: Some(Context::Album(album)),
         up_next: vec![b.path.clone()],
         upcoming: vec![elsewhere.clone(), b.path.clone()],
+        upcoming_more: 3,
+        later: vec![
+            Later {
+                path: a.path.clone(),
+                from: Some(Context::Agent("test-agent".into())),
+            },
+            Later {
+                path: elsewhere.clone(),
+                from: None,
+            },
+        ],
         context_len: 5,
     });
 
@@ -1346,6 +1378,7 @@ fn now_playing_names_the_tracks_and_what_they_play_from() {
     assert_eq!(now["volume_percent"], 50);
     assert_eq!(now["shuffle"], true);
     assert_eq!(now["shuffle_kind"], "fewer_repeats");
+    assert_eq!(now["album_shuffle"], false);
     assert_eq!(now["repeat"], "all");
     assert_eq!(now["output_device"], Value::Null);
     assert_eq!(
@@ -1364,8 +1397,17 @@ fn now_playing_names_the_tracks_and_what_they_play_from() {
         now["upcoming"][0]["track"],
         json!({ "path": elsewhere.to_string_lossy() })
     );
-    assert_eq!(now["more_upcoming"], 1);
+    assert_eq!(
+        now["more_upcoming"], 4,
+        "one not listed, three past the panel"
+    );
     assert_eq!(now["repeats"], true);
+    // The end of the queue keeps the panel's positions, after every upcoming track.
+    assert_eq!(now["later"][0]["position"], 3);
+    assert_eq!(now["later"][0]["track"]["title"], "A");
+    assert_eq!(now["later"][0]["from"]["kind"], "agent");
+    assert_eq!(now["later"][1]["position"], 4);
+    assert_eq!(now["later"][1]["from"], Value::Null);
 }
 
 #[test]
@@ -1386,12 +1428,15 @@ fn a_repeating_context_is_listed_once() {
         muted: false,
         shuffle: shuffle_kind == ShuffleKind::TrueRandom,
         shuffle_kind,
+        album_shuffle: false,
         repeat,
         output: OutputDevices::default(),
         sleep_timer: SleepTimer::Off,
         context: None,
         up_next: Vec::new(),
         upcoming: vec![a.path.clone(); upcoming],
+        upcoming_more: 0,
+        later: Vec::new(),
         context_len: 1,
     };
     let mut now = |status| {
@@ -1415,6 +1460,14 @@ fn a_repeating_context_is_listed_once() {
     let off = now(status(Repeat::Off, ShuffleKind::FewerRepeats, 0));
     assert_eq!(off["upcoming"], json!([]));
     assert_eq!(off["repeats"], false);
+
+    // Album shuffle ends with its cycle, whatever kind Settings holds.
+    let albums = now(Status {
+        album_shuffle: true,
+        ..status(Repeat::Off, ShuffleKind::TrueRandom, 0)
+    });
+    assert_eq!(albums["album_shuffle"], true);
+    assert_eq!(albums["repeats"], false);
 }
 
 #[test]

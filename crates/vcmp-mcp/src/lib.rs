@@ -34,8 +34,8 @@ use tokio_util::sync::CancellationToken;
 use vcmp_library::{ChangeSetId, LabelEdit, Library, NewLabel, PlaylistId, TagEdit, TrackId};
 
 pub use playback::{
-    Context, Control, Options, OutputDevices, Play, PlayState, Playback, Repeat, ShuffleKind,
-    SleepTimer, Status,
+    Context, Control, Later, Options, OutputDevices, Play, PlayState, Playback, QueueAt, Repeat,
+    ShuffleKind, SleepTimer, Status,
 };
 pub use tools::MAX_FILES;
 

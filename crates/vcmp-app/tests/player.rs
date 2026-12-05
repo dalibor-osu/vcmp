@@ -21,17 +21,17 @@ use vcmp_app::player_service::{
 };
 use vcmp_app::saved_queue;
 use vcmp_app::{
-    AppWindow, LastfmState, LastfmStatus, Overlay, PlayState, PlayerProblem, PlayerState, Repeat,
-    ScrobbleMark, Shuffle, ShuffleKind, SleepTimer,
+    AppWindow, LastfmState, LastfmStatus, Overlay, PlayState, PlayerProblem, PlayerState, QueueAt,
+    Repeat, ScrobbleMark, Shuffle, ShuffleKind, SleepTimer,
 };
 use vcmp_integrations::discord::Listening;
 use vcmp_integrations::media_controls::{self, Control, MediaState};
 use vcmp_integrations::musicbrainz::{AlbumQuery, Cover, Lookup};
 use vcmp_library::{AlbumId, CoverArtId, Library};
 use vcmp_playback::{
-    AudioFormat, Command, Event, NowPlaying, OutputInfo, PlaybackError, PlaybackSnapshot,
-    PlaybackState, Queue, QueueEntry, QueueSlot, QueueSnapshot, QueueView, RepeatMode, ShuffleMode,
-    TrackRef,
+    AudioFormat, Command, Event, LaterEntry, NowPlaying, OutputInfo, PlaybackError,
+    PlaybackSnapshot, PlaybackState, Queue, QueueEntry, QueueSlot, QueueSnapshot, QueueView,
+    RepeatMode, ShuffleMode, TrackRef,
 };
 
 /// The commands sent, and the snapshot the engine would give when asked.
@@ -252,6 +252,7 @@ fn played_context(commands: &[Command]) -> (Vec<String>, Option<String>, Option<
                 entries,
                 origin,
                 start,
+                ..
             } => Some((
                 entries
                     .iter()
@@ -366,6 +367,30 @@ fn the_bar_marks_a_lossless_file_and_the_last_fm_play() {
         .global::<LastfmState>()
         .set_status(LastfmStatus::Connected);
     assert!(shown("Scrobbling to Last.fm"));
+
+    // The pair sits in the middle of the room between the start of the position row
+    // (the 52 px time and 8 px of spacing before the slider) and the shuffle button.
+    let element = |label: &str, role: AccessibleRole| {
+        ElementHandle::find_by_accessible_label(&app.window, label)
+            .find(|element| element.accessible_role() == Some(role))
+            .unwrap_or_else(|| panic!("{label}"))
+    };
+    let lossless = element("Lossless (FLAC)", AccessibleRole::Image);
+    let scrobble = element("Scrobbling to Last.fm", AccessibleRole::Image);
+    let shuffle = element("Shuffle", AccessibleRole::Button);
+    let row_start = element("Position", AccessibleRole::Slider)
+        .absolute_position()
+        .x
+        - 60.0;
+    let before = lossless.absolute_position().x - row_start;
+    let after =
+        shuffle.absolute_position().x - (scrobble.absolute_position().x + scrobble.size().width);
+    assert!(before > 0.0, "right of the row's start");
+    assert!(
+        (before - after).abs() <= 1.0,
+        "centred: {before} px before, {after} px after"
+    );
+
     app.service
         .handle_event(Event::StateChanged(PlaybackState::Playing));
     for quarter in 1..=200 {
@@ -813,6 +838,39 @@ fn a_failed_lookup_is_not_kept() {
 }
 
 #[test]
+fn album_shuffle_shows_on_and_the_toggle_leaves_it() {
+    let app = start(|_| {});
+    let album_shuffle = || QueueView {
+        current: Some(app.entry("1.flac")),
+        shuffle: ShuffleMode::Albums,
+        ..QueueView::default()
+    };
+    app.service
+        .handle_event(Event::QueueChanged(album_shuffle()));
+    assert_eq!(app.state().get_shuffle(), Shuffle::On);
+    assert!(app.state().get_album_shuffle());
+    ElementHandle::find_by_accessible_label(&app.window, "Shuffle albums")
+        .next()
+        .expect("the toggle names album shuffle");
+
+    // Changing the kind in Settings saves it and leaves the albums playing.
+    app.sent.take();
+    app.state().invoke_set_shuffle_kind(ShuffleKind::TrueRandom);
+    assert_eq!(app.sent.take(), []);
+
+    // Off gives shuffle off, and on again the Settings kind.
+    app.state().invoke_set_shuffle(Shuffle::Off);
+    assert_eq!(app.sent.take(), [Command::SetShuffle(ShuffleMode::Off)]);
+    app.service.handle_event(Event::QueueChanged(QueueView {
+        shuffle: ShuffleMode::Off,
+        ..album_shuffle()
+    }));
+    assert!(!app.state().get_album_shuffle());
+    app.state().invoke_set_shuffle(Shuffle::On);
+    assert_eq!(app.sent.take(), [Command::SetShuffle(ShuffleMode::True)]);
+}
+
+#[test]
 fn the_queue_panel_lists_up_next_and_the_rest_of_the_album() {
     let app = start(|_| {});
     app.window.set_queue_open(true);
@@ -1085,8 +1143,8 @@ fn album_tracks_go_into_up_next() {
     let app = start(|_| {});
     app.open_album();
     app.sent.take();
-    app.window.invoke_queue_album_track(1, true);
-    app.window.invoke_queue_album_track(0, false);
+    app.window.invoke_queue_album_track(1, QueueAt::Next);
+    app.window.invoke_queue_album_track(0, QueueAt::End);
     let sent = app.sent.take();
     assert!(
         matches!(&sent[0], Command::PlayNext(entries) if entries.len() == 1 && *entries[0].track.id == *app.path("2.flac")),
@@ -1165,7 +1223,8 @@ impl App {
 fn an_album_cards_play_next_puts_the_album_before_up_next() {
     let app = start_two_discs(&[]);
     app.sent.take();
-    app.state().invoke_queue_album(app.card("Double"), true);
+    app.state()
+        .invoke_queue_album(app.card("Double"), QueueAt::Next);
     assert_eq!(
         app.up_next_after(&["d.flac"]),
         app.paths(&["c.flac", "b.flac", "a.flac", "d.flac"])
@@ -1176,7 +1235,8 @@ fn an_album_cards_play_next_puts_the_album_before_up_next() {
 fn an_album_cards_add_to_queue_puts_the_album_after_up_next() {
     let app = start_two_discs(&[]);
     app.sent.take();
-    app.state().invoke_queue_album(app.card("Double"), false);
+    app.state()
+        .invoke_queue_album(app.card("Double"), QueueAt::End);
     assert_eq!(
         app.up_next_after(&["d.flac"]),
         app.paths(&["d.flac", "c.flac", "b.flac", "a.flac"])
@@ -1184,12 +1244,29 @@ fn an_album_cards_add_to_queue_puts_the_album_after_up_next() {
 }
 
 #[test]
+fn an_album_cards_add_to_end_of_queue_puts_the_album_after_the_context() {
+    let app = start_two_discs(&[]);
+    app.sent.take();
+    let album = app.card("Double");
+    app.state().invoke_queue_album(album, QueueAt::Last);
+    let sent = app.sent.take();
+    let [Command::AddToEnd { entries, origin }] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    let paths: Vec<String> = entries.iter().map(|e| e.track.id.to_string()).collect();
+    assert_eq!(paths, app.paths(&["c.flac", "b.flac", "a.flac"]));
+    assert_eq!(origin.as_deref(), Some(format!("album:{album}").as_str()));
+}
+
+#[test]
 fn with_up_next_empty_an_album_card_queues_the_same_either_way() {
     let app = start_two_discs(&[]);
     app.sent.take();
-    app.state().invoke_queue_album(app.card("Double"), true);
+    app.state()
+        .invoke_queue_album(app.card("Double"), QueueAt::Next);
     let play_next = app.up_next_after(&[]);
-    app.state().invoke_queue_album(app.card("Double"), false);
+    app.state()
+        .invoke_queue_album(app.card("Double"), QueueAt::End);
     assert_eq!(app.up_next_after(&[]), play_next);
     assert_eq!(play_next, app.paths(&["c.flac", "b.flac", "a.flac"]));
 }
@@ -1206,7 +1283,8 @@ fn an_album_card_queues_discs_then_tracks_as_the_album_page_lists_them() {
         .collect();
     assert_eq!(page, ["First", "Second", "Third"]);
     app.sent.take();
-    app.state().invoke_queue_album(app.card("Double"), false);
+    app.state()
+        .invoke_queue_album(app.card("Double"), QueueAt::End);
     assert_eq!(
         app.up_next_after(&[]),
         app.paths(&["c.flac", "b.flac", "a.flac"]),
@@ -1218,14 +1296,15 @@ fn an_album_card_queues_discs_then_tracks_as_the_album_page_lists_them() {
 fn an_album_card_leaves_out_tracks_whose_file_is_gone() {
     let app = start_two_discs(&["b.flac", "d.flac"]);
     app.sent.take();
-    app.state().invoke_queue_album(app.card("Double"), true);
+    app.state()
+        .invoke_queue_album(app.card("Double"), QueueAt::Next);
     assert_eq!(app.up_next_after(&[]), app.paths(&["c.flac", "a.flac"]));
     // The library lists "Single" no more, but a card shown before its file went
     // still has its id.
     let track = app.library.track_id_for_path(&app.music.join("d.flac"));
     let track = app.library.track(track.unwrap().unwrap()).unwrap().unwrap();
     app.state()
-        .invoke_queue_album(track.album_id.unwrap().0 as i32, true);
+        .invoke_queue_album(track.album_id.unwrap().0 as i32, QueueAt::Next);
     assert!(app.sent.take().is_empty(), "no file of the album is there");
 }
 
@@ -1247,7 +1326,7 @@ fn the_queue_is_saved_and_comes_back_paused() {
     assert!(
         app.sent
             .take()
-            .contains(&Command::Restore(snapshot.clone())),
+            .contains(&Command::Restore(Box::new(snapshot.clone()))),
         "restored at start"
     );
 
@@ -1663,12 +1742,79 @@ fn the_queue_panel_scrolls_and_queues_album_tracks() {
     );
 
     app.sent.take();
-    app.state().invoke_queue_upcoming(1, true);
-    app.state().invoke_queue_upcoming(0, false);
+    app.state().invoke_queue_upcoming(1, QueueAt::Next);
+    app.state().invoke_queue_upcoming(0, QueueAt::End);
     let sent = app.sent.take();
     assert!(
         matches!(&sent[..], [Command::PlayNext(next), Command::AddToQueue(added)]
             if *next[0].track.id == *app.path("2.flac") && *added[0].track.id == *app.path("1.flac")),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn the_queue_panel_lists_the_end_of_the_queue_by_where_it_came_from() {
+    let app = start(|_| {});
+    app.window.set_queue_open(true);
+    let album = app.album();
+    let title = app.library.album(album).unwrap().unwrap().title;
+    let key = format!("album:{}", album.0);
+    let later = |name: &str, origin: Option<&str>| LaterEntry {
+        entry: app.entry(name),
+        origin: origin.map(str::to_owned),
+    };
+    app.service.handle_event(Event::QueueChanged(QueueView {
+        upcoming: vec![app.entry("1.flac")],
+        upcoming_more: 3,
+        later: vec![
+            later("2.flac", Some(&key)),
+            later("1.flac", Some(&key)),
+            later("2.flac", None),
+        ],
+        then: vec![app.entry("1.flac")],
+        origin: Some(key.clone()),
+        ..QueueView::default()
+    }));
+    let rows: Vec<bool> = app
+        .state()
+        .get_later()
+        .iter()
+        .map(|row| row.heading)
+        .collect();
+    assert_eq!(
+        rows,
+        [true, false, true],
+        "one heading per run of one origin"
+    );
+    assert_eq!(app.state().get_later().row_data(0).unwrap().name, title);
+    let shown = |label: &str| ElementHandle::find_by_accessible_label(&app.window, label).count();
+    assert_eq!(
+        shown(&format!("Then from {title}")),
+        2,
+        "the batch and the context after it"
+    );
+    assert_eq!(shown("Added to the end"), 1);
+    assert_eq!(shown("3 more tracks"), 1);
+    assert_eq!(shown("Clear the end of the queue"), 1);
+
+    app.sent.take();
+    app.state().invoke_queue_later(2, QueueAt::Next);
+    app.state().invoke_remove_from_later(1);
+    app.state().invoke_move_in_later(0, 1);
+    app.state().invoke_clear_later();
+    // Past the context's tracks before the Later list: the one after it.
+    app.state().invoke_queue_upcoming(1, QueueAt::Last);
+    let sent = app.sent.take();
+    assert!(
+        matches!(&sent[..], [
+            Command::PlayNext(next),
+            Command::RemoveFromLater(1),
+            Command::MoveInLater { from: 0, to: 1 },
+            Command::ClearLater,
+            Command::AddToEnd { entries, origin },
+        ] if *next[0].track.id == *app.path("2.flac")
+            && *entries[0].track.id == *app.path("1.flac")
+            && origin.as_deref() == Some(key.as_str())),
         "{sent:?}"
     );
 }

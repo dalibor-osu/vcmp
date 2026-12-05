@@ -28,9 +28,10 @@ pub enum PlaybackState {
 pub struct NowPlaying {
     pub entry: QueueEntry,
     pub duration: Option<Duration>,
-    /// The app's key for the context the track plays from, as given to
-    /// [`Command::PlayContext`]; `None` for a track taken from Up next, or a context
-    /// given none.
+    /// The app's key for where the track comes from: the context's, as given to
+    /// [`Command::PlayContext`], or a Later entry's, as given to
+    /// [`Command::AddToEnd`]. `None` for a track taken from Up next, or when none was
+    /// given.
     pub origin: Option<String>,
 }
 
@@ -57,11 +58,13 @@ pub enum Command {
     /// Plays an album, playlist or other list: it becomes the context. `start` is the
     /// index of the track to begin with (`None`: the first, or a random one when
     /// shuffling). `origin` is the app's own key for the context, handed back in
-    /// [`QueueView::origin`].
+    /// [`QueueView::origin`]. `shuffle` is the mode to play it in (`None`: the mode
+    /// in use), applied without reordering the context it replaces.
     PlayContext {
         entries: Vec<QueueEntry>,
         origin: Option<String>,
         start: Option<usize>,
+        shuffle: Option<ShuffleMode>,
     },
     /// Puts tracks at the front of Up next.
     PlayNext(Vec<QueueEntry>),
@@ -73,8 +76,22 @@ pub enum Command {
         to: usize,
     },
     ClearUpNext,
-    /// Plays an entry of the queue panel, counted over [`QueueView::up_next`]
-    /// followed by [`QueueView::upcoming`]; the entries before it are dropped.
+    /// Appends tracks to the Later list, which plays once the context reaches its end
+    /// (its last track, the end of the repeat cycle playing, or of a true-shuffle
+    /// pass). `origin` is the app's key for where they were added from.
+    AddToEnd {
+        entries: Vec<QueueEntry>,
+        origin: Option<String>,
+    },
+    RemoveFromLater(usize),
+    MoveInLater {
+        from: usize,
+        to: usize,
+    },
+    ClearLater,
+    /// Plays an entry of the queue panel, counted over [`QueueView::up_next`],
+    /// [`QueueView::upcoming`], [`QueueView::later`] and [`QueueView::then`]; the
+    /// entries before it are dropped.
     SkipTo(usize),
     Play,
     Pause,
@@ -96,8 +113,8 @@ pub enum Command {
     /// [`output_devices`]: crate::output_devices
     SetOutputDevice(Option<String>),
     /// Brings back a saved queue with its current track loaded, paused at the saved
-    /// position.
-    Restore(PlaybackSnapshot),
+    /// position. Boxed, as it is far larger than any other command.
+    Restore(Box<PlaybackSnapshot>),
     /// Stops at the end of whichever track is playing then, with the queue moved on to
     /// the next one, ready to play from its start; nothing of that track is heard.
     /// Skipping keeps it set for the new track. It is cleared once it has stopped,

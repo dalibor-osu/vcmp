@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { Collection, CollectionKind, PlayerState, QueueAt } from "player-state.slint";
 import { Button, EdgeScroll, IconButton, ScrollArea, TextField } from "components.slint";
 import { Glyph } from "icons.slint";
 import { Confirmation } from "confirmation.slint";
@@ -56,7 +57,7 @@ export component PlaylistView {
     callback back();
     // Plays the playlist from entry `start` (-1: from its beginning, or shuffled).
     callback play(int, bool);
-    callback queue-track(int, bool);
+    callback queue-track(int, QueueAt);
     callback remove-track(int);
     callback move-track(int, int);
     callback rename(string);
@@ -108,6 +109,25 @@ export component PlaylistView {
                 more.focus();
             }
         }
+    }
+
+    // A question about many tracks, asked from the menu below: the focus comes back
+    // to the menu's button once it is answered.
+    private property <bool> asked-many;
+    private property <int> many-answers: Confirmation.answers;
+    private property <Collection> whole: { kind: root.playlist.favourites ? CollectionKind.favourites : CollectionKind.playlist, id: -1 };
+
+    changed many-answers => {
+        if root.asked-many {
+            root.asked-many = false;
+            more.focus();
+        }
+    }
+
+    // Every track of the page's collection into the queue.
+    function queue-whole(at: QueueAt) {
+        PlayerState.queue-collection(root.whole, at);
+        root.asked-many = Confirmation.open;
     }
 
     // Scrolls so the row at window y `top` with `height` is inside the view.
@@ -304,8 +324,36 @@ export component PlaylistView {
                                 width: Theme.target-height;
                                 height: Theme.target-height;
 
-                                // Favourites keeps its name and heart, and stays.
+                                // The whole playlist into the queue or the favourites
+                                // (from Favourites, out of it, after asking). Favourites
+                                // keeps its name and heart, and stays.
                                 Menu {
+                                    if root.tracks.length > 0: MenuItem {
+                                        title: @tr("Play next");
+                                        activated => {
+                                            root.queue-whole(QueueAt.next);
+                                        }
+                                    }
+                                    if root.tracks.length > 0: MenuItem {
+                                        title: @tr("Add to queue");
+                                        activated => {
+                                            root.queue-whole(QueueAt.end);
+                                        }
+                                    }
+                                    if root.tracks.length > 0: MenuItem {
+                                        title: @tr("Add to end of queue");
+                                        activated => {
+                                            root.queue-whole(QueueAt.last);
+                                        }
+                                    }
+                                    if root.tracks.length > 0: MenuItem {
+                                        title: Favourites.entry(Favourites.menu-removes);
+                                        activated => {
+                                            Favourites.toggle-collection(root.whole);
+                                            root.asked-many = Confirmation.open;
+                                        }
+                                    }
+                                    if root.tracks.length > 0: MenuSeparator { }
                                     if !root.playlist.favourites: MenuItem {
                                         title: @tr("Rename");
                                         activated => {
@@ -343,6 +391,7 @@ export component PlaylistView {
                                     glyph: Glyph.more;
                                     label: @tr("More for {}", root.name);
                                     clicked => {
+                                        Favourites.prepare-collection(root.whole);
                                         actions.show({ x: 0, y: self.height });
                                     }
                                 }
@@ -418,8 +467,8 @@ export component PlaylistView {
                     play(index) => {
                         root.play(index, false);
                     }
-                    queue(index, next) => {
-                        root.queue-track(index, next);
+                    queue(index, at) => {
+                        root.queue-track(index, at);
                     }
                     remove(index) => {
                         root.remove-track(index);
