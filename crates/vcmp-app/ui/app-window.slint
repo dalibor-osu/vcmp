@@ -181,6 +181,8 @@ export component AppWindow inherits Window {
     in property <[string]> folder-crumbs;
     in property <[FolderRow]> folder-rows;
     in property <[TrackRow]> folder-files;
+    // The folder to select in the list: the one the page came from on going up.
+    in property <int> folder-selected;
     callback folders-needed();
     callback open-folder(int);
     // Goes to step `n` of the path (-1: the music folders).
@@ -289,6 +291,9 @@ export component AppWindow inherits Window {
         }
         if page == Page.settings && LibraryCheck.open {
             LibraryCheck.open = false;
+        }
+        if page == Page.folders {
+            root.folder-go-to(-1);
         }
     }
 
@@ -927,6 +932,7 @@ export component AppWindow inherits Window {
                             crumbs: root.folder-crumbs;
                             folders: root.folder-rows;
                             files: root.folder-files;
+                            selected: root.folder-selected;
                             needed => {
                                 root.folders-needed();
                             }

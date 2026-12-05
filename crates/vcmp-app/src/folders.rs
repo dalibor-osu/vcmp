@@ -1,6 +1,11 @@
 //! The folder browser: the music folders, and inside them the folders and files the
 //! library holds. It is built from the library's tracks rather than read from the
 //! disk, so it is instant and shows only music VCMP knows.
+//!
+//! Every folder shown is a place in the back and forward history
+//! (`src/navigation.rs`): opening a folder, a step of the path, Backspace and Alt+Up
+//! report the move, and the history shows a folder again through `open`. Going up
+//! selects the folder the page came from.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -24,6 +29,10 @@ pub struct FolderBrowser {
     // What the page lists now.
     subfolders: RefCell<Vec<PathBuf>>,
     files: RefCell<Vec<Track>>,
+    // The path last shown, to select the folder the page came from on going up.
+    shown: RefCell<Vec<PathBuf>>,
+    // Told when a library change moved the page up (see `on_corrected`).
+    corrected: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl FolderBrowser {
@@ -35,6 +44,8 @@ impl FolderBrowser {
             path: RefCell::default(),
             subfolders: RefCell::default(),
             files: RefCell::default(),
+            shown: RefCell::default(),
+            corrected: RefCell::default(),
         });
         let weak = Rc::downgrade(&browser);
         window.on_folders_needed(move || {
@@ -57,6 +68,7 @@ impl FolderBrowser {
             if let Some(folder) = folder {
                 browser.path.borrow_mut().push(folder);
                 browser.show();
+                browser.moved();
             }
         });
         let weak = Rc::downgrade(&browser);
@@ -68,7 +80,12 @@ impl FolderBrowser {
                 .path
                 .borrow_mut()
                 .truncate((index + 1).max(0) as usize);
-            browser.show();
+            // Before the page was first shown (the sidebar sends it to the top), the
+            // tracks it needs come with its first showing.
+            if browser.tracks.borrow().is_some() {
+                browser.show();
+            }
+            browser.moved();
         });
         browser
     }
@@ -80,6 +97,45 @@ impl FolderBrowser {
             return;
         }
         self.reload_tracks();
+        let before = self.path.borrow().len();
+        self.fall_back();
+        self.show();
+        if self.path.borrow().len() != before
+            && let Some(corrected) = &*self.corrected.borrow()
+        {
+            corrected();
+        }
+    }
+
+    /// Shows `path` (each step's full path, from a music folder down; empty for the
+    /// music folders), or its nearest folder that still holds tracks. The move is not
+    /// reported: the history calls this to show a place it already is at.
+    pub fn open(&self, path: Vec<PathBuf>) {
+        if self.tracks.borrow().is_none() {
+            self.reload_tracks();
+        }
+        *self.path.borrow_mut() = path;
+        self.fall_back();
+        self.show();
+    }
+
+    /// The path to the folder shown, each step's full path; empty for the list of
+    /// music folders.
+    pub fn path(&self) -> Vec<PathBuf> {
+        self.path.borrow().clone()
+    }
+
+    /// Calls `corrected` whenever a library change moves the page up from a folder
+    /// that lost its tracks. That is not a move of the user's, so the history puts
+    /// the folder shown in place of the one it was at instead of remembering it.
+    pub fn on_corrected(&self, corrected: impl Fn() + 'static) {
+        *self.corrected.borrow_mut() = Some(Box::new(corrected));
+    }
+
+    /// Goes up from a folder that holds no tracks now to the nearest one that does.
+    /// The music folder itself stays even when empty, as on the top level, unless it
+    /// is no longer one of the music folders.
+    fn fall_back(&self) {
         let tracks = self.tracks.borrow();
         let holds_tracks = |folder: &Path| {
             tracks
@@ -88,12 +144,22 @@ impl FolderBrowser {
                 .any(|track| track.path.starts_with(folder))
         };
         let mut path = self.path.borrow_mut();
-        // The music folder itself stays even when empty, as on the top level.
         while path.len() > 1 && !holds_tracks(path.last().expect("not empty")) {
             path.pop();
         }
-        drop((path, tracks));
-        self.show();
+        if let Some(music_folder) = path.first() {
+            let sources = self.library.sources().unwrap_or_default();
+            if !sources.iter().any(|source| &source.path == music_folder) {
+                path.clear();
+            }
+        }
+    }
+
+    /// Reports a move to the history, as the window does for its pages.
+    fn moved(&self) {
+        if let Some(window) = self.window.upgrade() {
+            window.invoke_navigated();
+        }
     }
 
     /// The files of the folder shown, in the order listed.
@@ -143,11 +209,23 @@ impl FolderBrowser {
             None => self.music_folders(tracks),
             Some(folder) => contents(folder, tracks),
         };
+        // Going up selects the folder on the way down to where the page was.
+        let selected = {
+            let shown = self.shown.borrow();
+            match shown.get(path.len()) {
+                Some(came_from) if shown.starts_with(&path[..]) => {
+                    subfolders.iter().position(|folder| folder == came_from)
+                }
+                _ => None,
+            }
+        };
+        *self.shown.borrow_mut() = path.clone();
         let crumbs: Vec<SharedString> = path.iter().map(|step| name(step).into()).collect();
         let file_rows: Vec<TrackRow> = files.iter().map(file_row).collect();
         window.set_folder_crumbs(ModelRc::new(VecModel::from(crumbs)));
         window.set_folder_rows(ModelRc::new(VecModel::from(rows)));
         window.set_folder_files(ModelRc::new(VecModel::from(file_rows)));
+        window.set_folder_selected(selected.map_or(0, |index| index as i32));
         *self.subfolders.borrow_mut() = subfolders;
         *self.files.borrow_mut() = files;
     }

@@ -177,6 +177,9 @@ export component FolderBrowser {
     in property <[FolderRow]> folders;
     // `title` is the file name; `artist` holds the tags.
     in property <[TrackRow]> files;
+    // The folder to select when the list changes: the one the page came from on
+    // going up, else the first.
+    in property <int> selected;
     // A music folder is set up at all.
     in property <bool> has-sources;
     callback open-folder(int);
@@ -236,8 +239,10 @@ export component FolderBrowser {
     }
 
     changed folders => {
-        root.current = 0;
+        root.current = max(0, min(root.selected, root.folders.length - 1));
         scroll.content-y = 0;
+        // Every folder row is one target high.
+        root.ensure-visible(list.absolute-position.y + root.current * Theme.target-height, Theme.target-height);
     }
 
     // Backspace goes up from anywhere on the page.

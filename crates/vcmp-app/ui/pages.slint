@@ -1430,6 +1430,7 @@ export component FoldersPage inherits Rectangle {
     in property <[string]> crumbs;
     in property <[FolderRow]> folders;
     in property <[TrackRow]> files;
+    in property <int> selected;
     callback needed();
     callback open-folder(int);
     callback go-to(int);
@@ -1466,6 +1467,7 @@ export component FoldersPage inherits Rectangle {
             crumbs: root.crumbs;
             folders: root.folders;
             files: root.files;
+            selected: root.selected;
             has-sources: LibraryState.folders.length > 0;
             open-folder(index) => {
                 root.open-folder(index);

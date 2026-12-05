@@ -737,16 +737,24 @@ Ctrl+F, acts while a dialog is open (`dialog-open` in `ui/app-window.slint`): th
 would change the page behind the scrim.
 
 - **A place** is a section on its grid, or the album, artist (or an artist's
-  album) or playlist page open in it, a section of Settings, or the Library check
-  open in place of Settings. A search in Settings is not a place.
+  album), playlist or label page open in it, a folder open in Folders (with the
+  path down to it from its music folder), a section of Settings, or the Library
+  check open in place of Settings. A search in Settings is not a place.
 - **Remembering:** the window calls `navigated` whenever the section or the page
   open in it changes, however that came about: the sidebar, a card, a back button,
-  Escape, a link in the player bar. Moving somewhere new drops what was ahead, as a
-  browser does; up to 100 places are kept behind.
+  Escape, a link in the player bar. The folder browser reports its own moves
+  (opening a folder, a step of the path, Backspace, Alt+Up). Moving somewhere new
+  drops what was ahead, as a browser does; up to 100 places are kept behind,
+  folders included ([spec](specs/2026-12-05-folder-navigation-history.md)).
 - **Going back or forward** shows the place through the same openers a click uses
   (`show-section`, `open_album_by_id`, ...). The `navigated` calls that follow find
-  the window where the history already is. A page that is gone meanwhile (an album
-  removed) leaves the window where it ended up.
+  the window where the history already is. A folder goes back straight to itself,
+  not through `show-section`, which sends Folders to its top.
+- **Gone places:** a page that is gone meanwhile (an album removed) leaves the
+  window where it ended up, and a folder that lost its tracks shows its nearest
+  parent that still has some. When that is where the window already was, the press
+  goes on to the next place, so every press moves. A library change that moves
+  Folders up corrects the current place rather than leaving the gone folder behind.
 
 ## Settings
 
@@ -866,6 +874,12 @@ field (see [Labels](#labels)).
 - **Getting around:** the path above the lists ("Music folders › Hudba › …"), whose
   steps are buttons; Backspace or Alt+Up on the page goes up one folder. The
   folders are one tab stop (arrows, Enter opens), the files another (`TrackList`).
+  Every folder shown is a place in the [back and forward](#back-and-forward)
+  history, so the mouse's back button goes back through the folders before
+  leaving the section. The Folders sidebar entry opens the list of music folders,
+  as the other entries open their grids.
+- **Going up** (back, Backspace, Alt+Up, a step of the path) selects the folder the
+  page came from and scrolls it into view; going down starts at the top.
 - **Playing:** a file plays its folder's files from that one; the queue panel names
   the folder.
 
