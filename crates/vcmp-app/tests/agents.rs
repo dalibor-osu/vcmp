@@ -27,10 +27,10 @@ use vcmp_app::{
     ReviewStatus, ServerStatus, Shuffle, SleepTimer,
 };
 use vcmp_library::{ChangeSetId, FieldEdit, LabelEdit, Library, NewLabel, TagEdit, Track, TrackId};
-use vcmp_mcp::{Context, Control, Options, Play, PlayState, Repeat};
+use vcmp_mcp::{Context, Control, Options, Play, PlayState, QueueAt, Repeat};
 use vcmp_playback::{
-    Command, Event, NowPlaying, PlaybackSnapshot, PlaybackState, QueueEntry, QueueView, RepeatMode,
-    ShuffleMode, TrackRef,
+    Command, Event, LaterEntry, NowPlaying, PlaybackSnapshot, PlaybackState, QueueEntry, QueueView,
+    RepeatMode, ShuffleMode, TrackRef,
 };
 
 struct App {
@@ -854,11 +854,15 @@ fn agents_play_through_the_player_as_its_buttons_do() {
         &sent.take()[..],
         [Command::PlayContext { origin: Some(origin), start: None, .. }] if origin == "agent:Claude"
     ));
+    let claude = Context::Agent("Claude".into());
     player
-        .agent_queue(std::slice::from_ref(&one), true)
+        .agent_queue(std::slice::from_ref(&one), QueueAt::Next, &claude)
         .unwrap();
     player
-        .agent_queue(std::slice::from_ref(&two), false)
+        .agent_queue(std::slice::from_ref(&two), QueueAt::End, &claude)
+        .unwrap();
+    player
+        .agent_queue(std::slice::from_ref(&two), QueueAt::Last, &claude)
         .unwrap();
     assert_eq!(
         sent.take(),
@@ -873,6 +877,14 @@ fn agents_play_through_the_player_as_its_buttons_do() {
                     .with_artist(two.artist_id.unwrap().0.to_string())
                     .with_album(album.0.to_string())
             ]),
+            Command::AddToEnd {
+                entries: vec![
+                    queued(&two)
+                        .with_artist(two.artist_id.unwrap().0.to_string())
+                        .with_album(album.0.to_string())
+                ],
+                origin: Some("agent:Claude".into()),
+            },
         ]
     );
 }
@@ -895,6 +907,12 @@ fn agents_read_what_the_player_shows() {
         current: Some(queued(&one)),
         up_next: vec![queued(&single)],
         upcoming: vec![queued(&two)],
+        upcoming_more: 0,
+        later: vec![LaterEntry {
+            entry: queued(&single),
+            origin: Some("agent:Claude".into()),
+        }],
+        then: vec![queued(&one)],
         context_len: 2,
         origin: Some(format!("album:{}", album.0)),
         shuffle: ShuffleMode::Off,
@@ -920,6 +938,13 @@ fn agents_read_what_the_player_shows() {
     assert_eq!(status.context, Some(Context::Album(album)));
     assert_eq!(status.up_next, std::slice::from_ref(&single.path));
     assert_eq!(status.upcoming, std::slice::from_ref(&two.path));
+    assert_eq!(
+        status.later,
+        [vcmp_mcp::Later {
+            path: single.path.clone(),
+            from: Some(Context::Agent("Claude".into())),
+        }]
+    );
     assert_eq!(status.context_len, 2);
     assert_eq!(status.sleep_timer, vcmp_mcp::SleepTimer::Minutes(30));
     assert_eq!(
@@ -969,6 +994,9 @@ fn agents_press_buttons_within_the_queue_and_set_options() {
         current: Some(queued(&one)),
         up_next: vec![queued(&two)],
         upcoming: Vec::new(),
+        upcoming_more: 0,
+        later: Vec::new(),
+        then: Vec::new(),
         context_len: 1,
         origin: None,
         shuffle: ShuffleMode::Off,
@@ -990,15 +1018,16 @@ fn agents_press_buttons_within_the_queue_and_set_options() {
         Control::Next,
         seek,
         Control::SkipTo(0),
-        Control::RemoveFromUpNext(0),
+        Control::Remove(0),
         Control::ClearUpNext,
+        Control::ClearLater,
         Control::Raise,
     ] {
         player.agent_control(control).unwrap();
     }
     assert!(
         player
-            .agent_control(Control::MoveInUpNext { from: 0, to: 1 })
+            .agent_control(Control::Move { from: 0, to: 1 })
             .is_err()
     );
     assert_eq!(
@@ -1010,6 +1039,50 @@ fn agents_press_buttons_within_the_queue_and_set_options() {
             Command::SkipTo(0),
             Command::RemoveFromUpNext(0),
             Command::ClearUpNext,
+            Command::ClearLater,
+        ]
+    );
+
+    // Later entries count after Up next and the context's listed tracks.
+    player.handle_event(Event::QueueChanged(QueueView {
+        current: Some(queued(&one)),
+        up_next: vec![queued(&two)],
+        upcoming: vec![queued(&one)],
+        later: vec![
+            LaterEntry {
+                entry: queued(&one),
+                origin: None,
+            },
+            LaterEntry {
+                entry: queued(&two),
+                origin: None,
+            },
+        ],
+        context_len: 1,
+        ..QueueView::default()
+    }));
+    player.agent_control(Control::Remove(3)).unwrap();
+    player
+        .agent_control(Control::Move { from: 3, to: 2 })
+        .unwrap();
+    player.agent_control(Control::SkipTo(3)).unwrap();
+    assert!(
+        player.agent_control(Control::Remove(1)).is_err(),
+        "a context track"
+    );
+    assert!(
+        player
+            .agent_control(Control::Move { from: 0, to: 2 })
+            .is_err(),
+        "between Up next and later"
+    );
+    assert!(player.agent_control(Control::SkipTo(4)).is_err());
+    assert_eq!(
+        sent.take(),
+        [
+            Command::RemoveFromLater(1),
+            Command::MoveInLater { from: 1, to: 0 },
+            Command::SkipTo(3),
         ]
     );
 

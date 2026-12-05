@@ -14,7 +14,7 @@ use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, Model, SharedString};
 use vcmp_app::library_view::LibraryView;
 use vcmp_app::player_service::{PlayerControl, PlayerService};
-use vcmp_app::{AppWindow, Page};
+use vcmp_app::{AppWindow, Page, QueueAt};
 use vcmp_library::Library;
 use vcmp_playback::Command;
 
@@ -258,7 +258,7 @@ fn playing_an_artist_plays_albums_then_appearances() {
     );
 
     app.sent.0.borrow_mut().clear();
-    app.window.invoke_queue_artist_appearance(0, true);
+    app.window.invoke_queue_artist_appearance(0, QueueAt::Next);
     assert!(matches!(
         app.sent.0.borrow().as_slice(),
         [Command::PlayNext(entries)] if *entries[0].track.id == *app.path("m1.flac")

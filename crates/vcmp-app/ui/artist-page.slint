@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { Button, IconButton, ScrollArea, SectionHeading, TextLink } from "components.slint";
 import { Glyph } from "icons.slint";
-import { PlayerState } from "player-state.slint";
+import { PlayerState, QueueAt } from "player-state.slint";
 import { AlbumTile, CardGrid } from "album-grid.slint";
 import { BackButton, TrackList, TrackRow } from "album-page.slint";
 import { PhotoSearch } from "photo-picker.slint";
@@ -45,7 +45,7 @@ export component ArtistView {
     // Plays the same list from an appearance.
     callback play-appearance(int);
     // Puts an appearance into Up next: at its front (`next`), or at its end.
-    callback queue-appearance(int, bool);
+    callback queue-appearance(int, QueueAt);
 
     public function focus-back() {
         back-button.focus();
@@ -305,8 +305,8 @@ export component ArtistView {
                     play(index) => {
                         root.play-appearance(index);
                     }
-                    queue(index, next) => {
-                        root.queue-appearance(index, next);
+                    queue(index, at) => {
+                        root.queue-appearance(index, at);
                     }
                     shown-focused(top, height) => {
                         root.ensure-visible(top, height);

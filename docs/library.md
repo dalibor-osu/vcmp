@@ -709,9 +709,11 @@ missing tags and albums without a cover. The agreed decisions are in the
 decisions are in the [play history spec](specs/2026-11-07-play-history.md).
 
 - **A log, not counters.** `plays` holds one row per play: the track id, when the
-  play started (Unix ms) and the origin of its context as the app named it
+  play started (Unix ms) and the origin it played from as the app named it
   (`album:12`, `playlist:3`, `label:5`, `folder:<path>`, `search`, `songs`,
-  `favourites`), or NULL for a track from Up next. The origin is kept as text, so a
+  `favourites`, `agent:<name>`): the context's, or for a track added to the end of
+  the queue that of where it was added from; NULL for a track from Up next. The
+  origin is kept as text, so a
   new kind of context needs no migration, and an id in it may no longer exist (a
   deleted playlist). Counts and last played are worked out through the
   `(track_id, played_ms)` index; nothing is cached on `tracks`.

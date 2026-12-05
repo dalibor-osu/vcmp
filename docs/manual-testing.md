@@ -130,6 +130,16 @@ Use an empty `VCMP_HOME`, such as `VCMP_HOME=target/first-start cargo run -p vcm
       to queue land in the right places; drag an Up next track to another place,
       also past the visible rows (the list scrolls while you hold it at the edge);
       Clear; Delete and Alt+Up/Down on the focused row.
+- [ ] Add to end of queue (#120): play an album, then Add to end of queue on another
+      album card and on a few tracks of the Songs page. The panel lists them after
+      the playing album under "Then from <album>" and "Then from all songs"; they
+      play after its last track, then playback stops. With Repeat All they play
+      after the cycle playing and the album starts over; with true shuffle after as
+      many tracks as the album holds. With Songs (thousands of tracks) playing, the
+      panel shows "N more tracks" and the added ones below it. Their own Clear,
+      remove buttons, Delete and Alt+Up/Down work on them only. Play history
+      (Songs → Plays) counts the added album's tracks for that album. Quit and start
+      again: they are still there.
 - [ ] Quit while paused mid-track and start again: the queue comes back, paused at
       the same position.
 - [ ] Sleep timer: the moon button's menu opens fully inside the window (it sits

@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { FocusRing, MenuHost } from "components.slint";
 import { Labels } from "labels.slint";
-import { PlayerState } from "player-state.slint";
+import { PlayerState, QueueAt } from "player-state.slint";
 import { Favourites, FavouritesPicture } from "favourites.slint";
 
 export enum ArtworkState { none, loading, loaded }
@@ -150,7 +150,7 @@ export component AlbumGrid {
     in property <bool> round;
     // Playlists: track counts as subtitles.
     in property <bool> playlists;
-    // Albums whose cards have a menu: Play next, Add to queue, favourites and labels
+    // Albums whose cards have a menu: the three queue actions, favourites and labels
     // for their tracks.
     in property <bool> album-menu;
     // The keyboard's current card.
@@ -226,13 +226,19 @@ export component AlbumGrid {
                 MenuItem {
                     title: @tr("Play next");
                     activated => {
-                        PlayerState.queue-album(root.albums[root.current].id, true);
+                        PlayerState.queue-album(root.albums[root.current].id, QueueAt.next);
                     }
                 }
                 MenuItem {
                     title: @tr("Add to queue");
                     activated => {
-                        PlayerState.queue-album(root.albums[root.current].id, false);
+                        PlayerState.queue-album(root.albums[root.current].id, QueueAt.end);
+                    }
+                }
+                MenuItem {
+                    title: @tr("Add to end of queue");
+                    activated => {
+                        PlayerState.queue-album(root.albums[root.current].id, QueueAt.last);
                     }
                 }
                 MenuItem {
@@ -346,7 +352,7 @@ export component CardGrid {
     in property <bool> playlists;
     in property <length> available-width;
     in property <string> label;
-    // Albums whose cards have a menu: Play next, Add to queue, favourites and labels
+    // Albums whose cards have a menu: the three queue actions, favourites and labels
     // for their tracks.
     in property <bool> album-menu;
     in-out property <int> current: 0;
@@ -396,13 +402,19 @@ export component CardGrid {
                 MenuItem {
                     title: @tr("Play next");
                     activated => {
-                        PlayerState.queue-album(root.tiles[root.current].id, true);
+                        PlayerState.queue-album(root.tiles[root.current].id, QueueAt.next);
                     }
                 }
                 MenuItem {
                     title: @tr("Add to queue");
                     activated => {
-                        PlayerState.queue-album(root.tiles[root.current].id, false);
+                        PlayerState.queue-album(root.tiles[root.current].id, QueueAt.end);
+                    }
+                }
+                MenuItem {
+                    title: @tr("Add to end of queue");
+                    activated => {
+                        PlayerState.queue-album(root.tiles[root.current].id, QueueAt.last);
                     }
                 }
                 MenuItem {

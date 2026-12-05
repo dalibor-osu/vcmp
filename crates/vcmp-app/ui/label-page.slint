@@ -3,6 +3,7 @@
 // track's menu (labels.slint).
 
 import { Theme } from "theme.slint";
+import { QueueAt } from "player-state.slint";
 import { Button, FocusRing, ScrollArea } from "components.slint";
 import { BackButton, TrackList, TrackRow } from "album-page.slint";
 import { LabelDot, LabelEntry, Labels } from "labels.slint";
@@ -109,7 +110,7 @@ export component LabelView {
     callback back();
     // Plays the label's tracks from `start` (-1: from the first, or shuffled).
     callback play(int, bool);
-    callback queue-track(int, bool);
+    callback queue-track(int, QueueAt);
 
     public function focus-back() {
         back-button.focus();
@@ -259,8 +260,8 @@ export component LabelView {
                     play(index) => {
                         root.play(index, false);
                     }
-                    queue(index, next) => {
-                        root.queue-track(index, next);
+                    queue(index, at) => {
+                        root.queue-track(index, at);
                     }
                     shown-focused(top, height) => {
                         root.ensure-visible(top, height);
@@ -282,7 +283,7 @@ export component LabelsPage inherits Rectangle {
     // Opens label `n` of `Labels.all`.
     callback activated(int);
     callback play(int, bool);
-    callback queue-track(int, bool);
+    callback queue-track(int, QueueAt);
 
     public function close-label() {
         root.label-open = false;
@@ -381,8 +382,8 @@ export component LabelsPage inherits Rectangle {
         play(start, shuffle) => {
             root.play(start, shuffle);
         }
-        queue-track(index, next) => {
-            root.queue-track(index, next);
+        queue-track(index, at) => {
+            root.queue-track(index, at);
         }
     }
 }
