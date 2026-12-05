@@ -763,6 +763,10 @@ fn stop_and_the_end_of_the_queue_clear_stop_after_the_current_track() {
     h.send(Command::Stop);
     h.wait_for("cleared by Stop", |e| *e == Event::StopAfterCurrent(false));
     h.wait_for_state(PlaybackState::Stopped);
+    // A sound card keeps pulling while stopped, which drops what Stop flushed. The
+    // test's does not, so it pulls once here: otherwise the first pull after Play
+    // could find only the flushed frames, and play silence the count would include.
+    h.render(h.device.available());
 
     h.send(Command::Play);
     h.send(Command::StopAfterCurrent(true));
