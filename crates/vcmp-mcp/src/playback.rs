@@ -171,7 +171,11 @@ pub struct Status {
     pub volume: f32,
     pub muted: bool,
     pub shuffle: bool,
+    /// The kind chosen in Settings, which shuffle turned on uses.
     pub shuffle_kind: ShuffleKind,
+    /// The context plays its albums in random order, as "Shuffle albums" in the
+    /// window started it; `shuffle` is true meanwhile. Agents can't start it.
+    pub album_shuffle: bool,
     pub repeat: Repeat,
     pub output: OutputDevices,
     pub sleep_timer: SleepTimer,
@@ -605,7 +609,9 @@ fn status_out(
     // the rest repeats it, or draws from it at random.
     let repeats = status.context_len > 0
         && (status.repeat == Repeat::All
-            || (status.shuffle && status.shuffle_kind == ShuffleKind::TrueRandom));
+            || (status.shuffle
+                && !status.album_shuffle
+                && status.shuffle_kind == ShuffleKind::TrueRandom));
     let pass = if repeats {
         &status.upcoming[..status.context_len.min(status.upcoming.len())]
     } else {
@@ -624,6 +630,7 @@ fn status_out(
             ShuffleKind::FewerRepeats => "fewer_repeats",
             ShuffleKind::TrueRandom => "true_random",
         },
+        "album_shuffle": status.album_shuffle,
         "repeat": repeat_name(status.repeat),
         "output_device": status.output.chosen,
         "playing_through_instead": status.output.fallback,
@@ -938,7 +945,7 @@ impl VcmpServer {
     }
 
     #[tool(
-        description = "What plays now: the track, playing, paused or stopped, the position, volume, shuffle, repeat, output device and sleep timer, what it plays from, Up next, and the tracks after it. With repeats true (repeat all, or true_random shuffle) the tracks after it go on without end: they are listed for one pass, as many as the context holds."
+        description = "What plays now: the track, playing, paused or stopped, the position, volume, shuffle (album_shuffle true while the window's Shuffle albums plays albums in random order, each album through), repeat, output device and sleep timer, what it plays from, Up next, and the tracks after it. With repeats true (repeat all, or true_random shuffle) the tracks after it go on without end: they are listed for one pass, as many as the context holds."
     )]
     async fn get_now_playing(
         &self,

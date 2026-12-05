@@ -12,7 +12,7 @@ use std::fmt;
 
 use fastrand::Rng;
 
-use crate::shuffle::{Groups, spread};
+use crate::shuffle::{self, Groups, spread};
 use crate::track::QueueEntry;
 
 /// How the context is ordered.
@@ -27,6 +27,10 @@ pub enum ShuffleMode {
     /// A permutation per cycle (each track once), keeping the same artist and the
     /// same album out of adjacent slots where possible.
     LessRepeats,
+    /// A cycle plays every album of the context once, the albums in random order and
+    /// each album's tracks in the order the context lists them. The app starts it for
+    /// one context ("Shuffle albums"); it is not one of the Settings kinds.
+    Albums,
 }
 
 /// What happens at the end of a track or of the context.
@@ -205,6 +209,19 @@ impl Queue {
         !self.history.is_empty()
     }
 
+    /// [`set_context`](Self::set_context) in shuffle `mode`, without reordering the
+    /// context being replaced first.
+    pub fn set_context_with_shuffle(
+        &mut self,
+        entries: Vec<QueueEntry>,
+        origin: Option<String>,
+        start: Option<usize>,
+        mode: ShuffleMode,
+    ) -> Option<&QueueEntry> {
+        self.shuffle = mode;
+        self.set_context(entries, origin, start)
+    }
+
     /// Replaces the context and makes `start` (an index into `entries`) current, or
     /// the first track in play order when `start` is `None` or out of range.
     ///
@@ -247,6 +264,16 @@ impl Queue {
                 None => {
                     let all: Vec<usize> = (0..n).collect();
                     self.order = spread(&all, &self.groups, None, &mut self.rng);
+                }
+            },
+            ShuffleMode::Albums => match start {
+                Some(first) => {
+                    self.order.push(first);
+                    self.extend_albums_after(first);
+                }
+                None => {
+                    let all: Vec<usize> = (0..n).collect();
+                    self.order = shuffle::albums(&all, &self.groups, &mut self.rng);
                 }
             },
         }
@@ -408,7 +435,30 @@ impl Queue {
                 let cycle = spread(&rest, &self.groups, current, &mut self.rng);
                 self.order.extend(cycle);
             }
+            // The rest of the current album, then the other albums.
+            ShuffleMode::Albums => match current {
+                Some(current) => self.extend_albums_after(current),
+                None => {
+                    let all: Vec<usize> = (0..n).collect();
+                    let cycle = shuffle::albums(&all, &self.groups, &mut self.rng);
+                    self.order.extend(cycle);
+                }
+            },
         }
+    }
+
+    /// Appends the tracks of `first`'s album that the context lists after it, then
+    /// every other album in random order: the rest of a cycle that began at `first`.
+    fn extend_albums_after(&mut self, first: usize) {
+        let n = self.context.len();
+        let groups = &self.groups;
+        let rest_of_album = (first + 1..n).filter(|&i| shuffle::same_album(groups, i, first));
+        self.order.extend(rest_of_album);
+        let others: Vec<usize> = (0..n)
+            .filter(|&i| !shuffle::same_album(groups, i, first))
+            .collect();
+        let cycle = shuffle::albums(&others, groups, &mut self.rng);
+        self.order.extend(cycle);
     }
 
     pub fn set_repeat(&mut self, mode: RepeatMode) {
@@ -551,6 +601,11 @@ impl Queue {
                 let all: Vec<usize> = (0..n).collect();
                 let previous = self.order.last().copied();
                 let cycle = spread(&all, &self.groups, previous, &mut self.rng);
+                self.order.extend(cycle);
+            }
+            ShuffleMode::Albums => {
+                let all: Vec<usize> = (0..n).collect();
+                let cycle = shuffle::albums(&all, &self.groups, &mut self.rng);
                 self.order.extend(cycle);
             }
         }

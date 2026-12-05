@@ -199,8 +199,14 @@ impl Engine {
                 entries,
                 origin,
                 start,
+                shuffle,
             } => {
-                self.queue.set_context(entries, origin, start);
+                match shuffle {
+                    Some(mode) => self
+                        .queue
+                        .set_context_with_shuffle(entries, origin, start, mode),
+                    None => self.queue.set_context(entries, origin, start),
+                };
                 self.failures = 0;
                 self.start_playing();
             }

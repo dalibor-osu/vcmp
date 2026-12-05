@@ -817,6 +817,7 @@ fn agents_play_through_the_player_as_its_buttons_do() {
         entries,
         origin,
         start,
+        ..
     } = &commands[1]
     else {
         panic!("{commands:?}");

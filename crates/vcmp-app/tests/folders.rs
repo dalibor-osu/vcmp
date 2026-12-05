@@ -199,6 +199,7 @@ fn a_file_plays_its_folder_from_there() {
                 entries,
                 origin,
                 start,
+                ..
             } => Some((
                 entries
                     .iter()

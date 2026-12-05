@@ -477,7 +477,7 @@ export component PlayerBar inherits Rectangle {
                             glyph: Glyph.shuffle;
                             checkable: true;
                             active: PlayerState.shuffle == Shuffle.on;
-                            label: @tr("Shuffle");
+                            label: PlayerState.album-shuffle ? @tr("Shuffle albums") : @tr("Shuffle");
                             clicked => {
                                 PlayerState.set-shuffle(PlayerState.shuffle == Shuffle.on ? Shuffle.off : Shuffle.on);
                             }

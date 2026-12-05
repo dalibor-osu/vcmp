@@ -57,11 +57,13 @@ pub enum Command {
     /// Plays an album, playlist or other list: it becomes the context. `start` is the
     /// index of the track to begin with (`None`: the first, or a random one when
     /// shuffling). `origin` is the app's own key for the context, handed back in
-    /// [`QueueView::origin`].
+    /// [`QueueView::origin`]. `shuffle` is the mode to play it in (`None`: the mode
+    /// in use), applied without reordering the context it replaces.
     PlayContext {
         entries: Vec<QueueEntry>,
         origin: Option<String>,
         start: Option<usize>,
+        shuffle: Option<ShuffleMode>,
     },
     /// Puts tracks at the front of Up next.
     PlayNext(Vec<QueueEntry>),

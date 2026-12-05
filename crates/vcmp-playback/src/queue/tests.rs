@@ -33,10 +33,11 @@ fn index(name: &str) -> usize {
     name.trim_start_matches('t').parse().unwrap()
 }
 
-const SHUFFLES: [ShuffleMode; 3] = [
+const SHUFFLES: [ShuffleMode; 4] = [
     ShuffleMode::Off,
     ShuffleMode::True,
     ShuffleMode::LessRepeats,
+    ShuffleMode::Albums,
 ];
 const REPEATS: [RepeatMode; 3] = [RepeatMode::Off, RepeatMode::All, RepeatMode::One];
 
@@ -106,19 +107,21 @@ fn every_mode_combination_plays_what_it_promises() {
                             let expected: Vec<usize> = (0..4 * n).map(|i| i % n).collect();
                             assert_eq!(indices, expected, "{what}");
                         }
-                        (ShuffleMode::LessRepeats, RepeatMode::Off) => {
+                        (ShuffleMode::LessRepeats | ShuffleMode::Albums, RepeatMode::Off) => {
                             let mut sorted = indices.clone();
                             sorted.sort_unstable();
                             assert_eq!(sorted, (0..n).collect::<Vec<_>>(), "{what}");
                         }
-                        (ShuffleMode::LessRepeats, RepeatMode::All) => {
+                        (ShuffleMode::LessRepeats | ShuffleMode::Albums, RepeatMode::All) => {
                             assert_eq!(played.len(), 4 * n, "{what}");
                             for cycle in indices.chunks(n) {
                                 let mut sorted = cycle.to_vec();
                                 sorted.sort_unstable();
                                 assert_eq!(sorted, (0..n).collect::<Vec<_>>(), "{what}");
                             }
-                            if n > 1 {
+                            // Album shuffle may start a cycle with the album that
+                            // ended the one before.
+                            if n > 1 && shuffle == ShuffleMode::LessRepeats {
                                 // Unknown artists only match the same track, so a
                                 // track never plays twice in a row across cycles.
                                 assert!(indices.windows(2).all(|w| w[0] != w[1]), "{what}");
@@ -176,6 +179,106 @@ fn less_repeats_keeps_artists_apart() {
             "seed {seed}: {played:?}"
         );
     }
+}
+
+/// Albums of 3, 1, 4 and 2 tracks, listed album by album: "a<album>-<track>".
+fn albums_context() -> Vec<QueueEntry> {
+    [3, 1, 4, 2]
+        .iter()
+        .enumerate()
+        .flat_map(|(album, &tracks)| {
+            (0..tracks).map(move |t| {
+                track(&format!("a{album}-{t}"))
+                    .with_artist("one artist")
+                    .with_album(format!("album {album}"))
+            })
+        })
+        .collect()
+}
+
+/// The album and track numbers of a name from [`albums_context`].
+fn album_track(name: &str) -> (usize, usize) {
+    let (album, track) = name.trim_start_matches('a').split_once('-').unwrap();
+    (album.parse().unwrap(), track.parse().unwrap())
+}
+
+/// Splits played names into runs of one album, checking each run is that album's
+/// tracks from `first` on, in order.
+fn album_runs(played: &[String]) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut last: Option<(usize, usize)> = None;
+    for name in played {
+        let (album, track) = album_track(name);
+        match last {
+            Some((a, t)) if a == album && t + 1 == track => {}
+            _ => runs.push((album, track)),
+        }
+        last = Some((album, track));
+    }
+    runs
+}
+
+#[test]
+fn album_shuffle_keeps_albums_whole_and_varies_their_order() {
+    let sizes = [3, 1, 4, 2];
+    let mut orders = std::collections::HashSet::new();
+    for seed in 0..50 {
+        let mut queue = Queue::with_seed(seed);
+        queue.set_repeat(RepeatMode::All);
+        queue.set_context_with_shuffle(albums_context(), None, None, ShuffleMode::Albums);
+        assert_eq!(queue.shuffle(), ShuffleMode::Albums);
+        let played = play_out(&mut queue, 30);
+        for (cycle, names) in played.chunks(10).enumerate() {
+            let runs = album_runs(names);
+            // A cycle is every album once, each from its first track to its last.
+            let mut albums: Vec<usize> = runs.iter().map(|&(album, _)| album).collect();
+            assert!(
+                runs.iter().all(|&(_, first)| first == 0),
+                "seed {seed}: {names:?}"
+            );
+            for (i, name) in names.iter().enumerate() {
+                let (album, track) = album_track(name);
+                let end = i + sizes[album] - track;
+                assert!(end <= names.len(), "seed {seed}: {names:?}");
+            }
+            if cycle == 0 {
+                orders.insert(albums.clone());
+            }
+            albums.sort_unstable();
+            assert_eq!(albums, [0, 1, 2, 3], "seed {seed} cycle {cycle}: {names:?}");
+        }
+    }
+    assert!(orders.len() > 10, "album orders vary: {orders:?}");
+}
+
+#[test]
+fn album_shuffle_from_a_track_finishes_its_album_first() {
+    for seed in 0..20 {
+        let mut queue = Queue::with_seed(seed);
+        // a2-1, the second track of the third album.
+        queue.set_context_with_shuffle(albums_context(), None, Some(5), ShuffleMode::Albums);
+        let played = play_out(&mut queue, 20);
+        assert_eq!(played[..3], ["a2-1", "a2-2", "a2-3"], "seed {seed}");
+        let runs = album_runs(&played[3..]);
+        let mut albums: Vec<usize> = runs.iter().map(|&(album, _)| album).collect();
+        albums.sort_unstable();
+        assert_eq!(albums, [0, 1, 3], "seed {seed}: {played:?}");
+        assert_eq!(played.len(), 9, "the cycle ends: {played:?}");
+    }
+}
+
+#[test]
+fn album_shuffle_turned_on_finishes_the_current_album() {
+    let mut queue = Queue::with_seed(4);
+    queue.set_context(albums_context(), None, Some(4));
+    queue.set_shuffle(ShuffleMode::Albums);
+    let played = play_out(&mut queue, 20);
+    assert_eq!(played[..4], ["a2-0", "a2-1", "a2-2", "a2-3"]);
+    assert_eq!(played.len(), 10, "{played:?}");
+    // Turned off, play goes on in context order.
+    queue.set_context_with_shuffle(albums_context(), None, Some(0), ShuffleMode::Albums);
+    queue.set_shuffle(ShuffleMode::Off);
+    assert_eq!(play_out(&mut queue, 20).len(), 10);
 }
 
 #[test]
@@ -445,7 +548,7 @@ fn snapshots_round_trip() {
     let mut rng = Rng::with_seed(8);
     for seed in 0..100 {
         let mut queue = Queue::with_seed(seed);
-        queue.set_shuffle(SHUFFLES[rng.usize(0..3)]);
+        queue.set_shuffle(SHUFFLES[rng.usize(0..SHUFFLES.len())]);
         queue.set_repeat(REPEATS[rng.usize(0..3)]);
         queue.set_context(album(rng.usize(1..8)), Some("playlist:3".into()), None);
         queue.add_to_queue([track("a"), track("b")]);

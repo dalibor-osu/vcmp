@@ -116,6 +116,13 @@ Use an empty `VCMP_HOME`, such as `VCMP_HOME=target/first-start cargo run -p vcm
       turns to a tick once half of it (or 4 minutes) has played.
 - [ ] Shuffle, "Fewer repeats" and "Fully random": no track comes back before the
       rest have played with Fewer repeats.
+- [ ] "Shuffle albums" on an artist's page, the Albums page (also with a filter
+      typed and a label picked) and the Artists page: albums play whole and in track
+      order, in a different order each time; the queue panel shows it. The shuffle
+      toggle shows on and is named "Shuffle albums"; off continues in album order,
+      on again shuffles tracks. Playing anything else afterwards uses the shuffle
+      setting from before. The OS media widget shows shuffle on meanwhile, and a
+      restart brings the album shuffle back.
 - [ ] Space plays and pauses from anywhere except a text field, also after
       clicking around and after closing the now playing view.
 - [ ] Queue panel in a window narrower than 1000 px: it covers the whole page area

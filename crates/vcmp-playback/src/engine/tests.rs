@@ -166,6 +166,7 @@ impl Harness {
             entries,
             origin: None,
             start: None,
+            shuffle: None,
         });
     }
 
@@ -430,6 +431,7 @@ fn a_track_names_its_context_unless_it_came_from_up_next() {
         entries: vec![a.clone(), b.clone()],
         origin: Some("album:7".into()),
         start: None,
+        shuffle: None,
     });
     h.wait_until_buffered(TOTAL);
     h.send(Command::PlayNext(vec![inserted.clone()]));
@@ -897,6 +899,7 @@ fn the_queue_panel_sees_every_change() {
         entries: tracks.clone(),
         origin: Some("playlist:3".into()),
         start: Some(1),
+        shuffle: None,
     });
     h.send(Command::AddToQueue(vec![synth(48_000, 2, 1.0)]));
     let view = h.wait_for(

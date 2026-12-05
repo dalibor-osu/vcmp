@@ -126,6 +126,7 @@ impl App {
                     entries,
                     origin,
                     start,
+                    ..
                 } => Some((
                     entries.iter().map(|e| e.track.id.to_string()).collect(),
                     origin.clone(),

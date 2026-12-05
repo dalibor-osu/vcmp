@@ -15,7 +15,7 @@
 //!     QueueEntry::new(TrackRef::local("/music/album/01.flac")),
 //!     QueueEntry::new(TrackRef::local("/music/album/02.flac")),
 //! ];
-//! player.send(Command::PlayContext { entries: album, origin: None, start: None });
+//! player.send(Command::PlayContext { entries: album, origin: None, start: None, shuffle: None });
 //! for event in events {
 //!     if let Event::TrackChanged(Some(now)) = event {
 //!         println!("now playing {}", now.entry.track.id);

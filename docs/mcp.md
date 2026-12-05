@@ -67,7 +67,7 @@ Answers are JSON text; an error is a tool error with a reason the agent can act 
 | `set_playback_options` | Shuffle on or off, its kind (`fewer_repeats`, `true_random`), repeat (`off`, `all`, `one`), volume 0 to 100 |
 | `list_output_devices`, `set_output_device` | The devices as Settings lists them (listed afresh, so Settings' list follows), the chosen one and the one playing instead when it is missing; choosing one by name (exactly, else ignoring case), or the system default |
 | `set_sleep_timer` | Off, end of this track, or 1 to 90 minutes |
-| `get_now_playing` | The track, playing, paused or stopped, position, duration, volume, mute, shuffle, repeat, output device, sleep timer, what the queue plays from, Up next and the next tracks (10 by default, at most 100). A context that never ends (repeat all, or `true_random` shuffle) is listed for one pass, as many entries as it holds, with `repeats: true`; the queue itself goes on to its 100, so a one-track context on repeat would otherwise list that track 100 times |
+| `get_now_playing` | The track, playing, paused or stopped, position, duration, volume, mute, shuffle (with `album_shuffle` true while the window's "Shuffle albums" plays; agents can't start it), repeat, output device, sleep timer, what the queue plays from, Up next and the next tracks (10 by default, at most 100). A context that never ends (repeat all, or `true_random` shuffle) is listed for one pass, as many entries as it holds, with `repeats: true`; the queue itself goes on to its 100, so a one-track context on repeat would otherwise list that track 100 times |
 
 The play and queue tools read what to play on the server's own connection, so a
 track that can't be played is left out there: one whose file is gone (the library
