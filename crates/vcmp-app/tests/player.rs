@@ -366,6 +366,30 @@ fn the_bar_marks_a_lossless_file_and_the_last_fm_play() {
         .global::<LastfmState>()
         .set_status(LastfmStatus::Connected);
     assert!(shown("Scrobbling to Last.fm"));
+
+    // The pair sits in the middle of the room between the start of the position row
+    // (the 52 px time and 8 px of spacing before the slider) and the shuffle button.
+    let element = |label: &str, role: AccessibleRole| {
+        ElementHandle::find_by_accessible_label(&app.window, label)
+            .find(|element| element.accessible_role() == Some(role))
+            .unwrap_or_else(|| panic!("{label}"))
+    };
+    let lossless = element("Lossless (FLAC)", AccessibleRole::Image);
+    let scrobble = element("Scrobbling to Last.fm", AccessibleRole::Image);
+    let shuffle = element("Shuffle", AccessibleRole::Button);
+    let row_start = element("Position", AccessibleRole::Slider)
+        .absolute_position()
+        .x
+        - 60.0;
+    let before = lossless.absolute_position().x - row_start;
+    let after =
+        shuffle.absolute_position().x - (scrobble.absolute_position().x + scrobble.size().width);
+    assert!(before > 0.0, "right of the row's start");
+    assert!(
+        (before - after).abs() <= 1.0,
+        "centred: {before} px before, {after} px after"
+    );
+
     app.service
         .handle_event(Event::StateChanged(PlaybackState::Playing));
     for quarter in 1..=200 {

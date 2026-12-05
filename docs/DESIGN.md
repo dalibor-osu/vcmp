@@ -253,3 +253,7 @@ the owner's until reviewed; keep, change or drop each.
   self-update meanwhile, sits in General under "Check for updates". About, from
   issue #107, is the last section in the list, and drops its own "About" heading
   like the other sections.
+- 2026-12-05, the player bar's marks: the Lossless and Scrobble marks move from over
+  the time played to the middle of the free room between the start of the position
+  row and the shuffle button, as a pair (Lossless first), which looks more balanced.
+  They still show from a window of about 930 px.
