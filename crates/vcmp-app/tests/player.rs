@@ -252,6 +252,7 @@ fn played_context(commands: &[Command]) -> (Vec<String>, Option<String>, Option<
                 entries,
                 origin,
                 start,
+                ..
             } => Some((
                 entries
                     .iter()
@@ -810,6 +811,39 @@ fn a_failed_lookup_is_not_kept() {
 
     app.service.handle_event(app.now_playing("2.flac"));
     assert_eq!(app.lookups.take(), [], "not right away");
+}
+
+#[test]
+fn album_shuffle_shows_on_and_the_toggle_leaves_it() {
+    let app = start(|_| {});
+    let album_shuffle = || QueueView {
+        current: Some(app.entry("1.flac")),
+        shuffle: ShuffleMode::Albums,
+        ..QueueView::default()
+    };
+    app.service
+        .handle_event(Event::QueueChanged(album_shuffle()));
+    assert_eq!(app.state().get_shuffle(), Shuffle::On);
+    assert!(app.state().get_album_shuffle());
+    ElementHandle::find_by_accessible_label(&app.window, "Shuffle albums")
+        .next()
+        .expect("the toggle names album shuffle");
+
+    // Changing the kind in Settings saves it and leaves the albums playing.
+    app.sent.take();
+    app.state().invoke_set_shuffle_kind(ShuffleKind::TrueRandom);
+    assert_eq!(app.sent.take(), []);
+
+    // Off gives shuffle off, and on again the Settings kind.
+    app.state().invoke_set_shuffle(Shuffle::Off);
+    assert_eq!(app.sent.take(), [Command::SetShuffle(ShuffleMode::Off)]);
+    app.service.handle_event(Event::QueueChanged(QueueView {
+        shuffle: ShuffleMode::Off,
+        ..album_shuffle()
+    }));
+    assert!(!app.state().get_album_shuffle());
+    app.state().invoke_set_shuffle(Shuffle::On);
+    assert_eq!(app.sent.take(), [Command::SetShuffle(ShuffleMode::True)]);
 }
 
 #[test]

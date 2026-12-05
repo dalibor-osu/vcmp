@@ -457,7 +457,9 @@ the new view in too.
   keys), and "Appears on": tracks credited to them on other artists' albums or on
   no album, each with its album name.
   - Play and Shuffle play their albums' tracks, then the appearances, as one
-    context (`artist:<id>`, named in the queue panel). A click or Enter on an
+    context (`artist:<id>`, named in the queue panel). "Shuffle albums", shown when
+    they have albums of their own, plays only those albums in random order, each
+    played through (see album shuffle under the player bar). A click or Enter on an
     appearance plays that list from there; its menu offers Play now, Play next and
     Add to queue.
   - An album chosen there opens on the Artists page, and its back button names the
@@ -809,6 +811,13 @@ table, which can hold tens of thousands of rows, once typing pauses for 150 ms.
 The page says when nothing matches, and Escape or the clear button empties the
 field. Unlike Search, a filter only narrows the page it is on.
 
+The Albums and Artists pages also have a "Shuffle albums" button after their title
+while their grid shows anything (album shuffle, issue #122). On Albums it plays the
+albums the grid shows, with the typed and the Labels filter applied, each album
+whole (`albums`, "Next from shuffled albums"). On Artists it plays the own albums of
+the artists the grid shows (`artists`, "Next from shuffled artists' albums"). The
+tracks come from the library's track list, album by album in disc and track order.
+
 While labels exist, the Songs and Albums pages also have a Labels button before the
 field (see [Labels](#labels)).
 
@@ -1116,6 +1125,15 @@ The Albums page tells apart why it is empty:
 - **Settings → Playback** chooses how shuffle picks: "Fewer repeats" (the engine's
   less-repeats mode) or "Fully random". Volume, shuffle, repeat and the output
   device are saved in the library's settings.
+- **Album shuffle** ("Shuffle albums" on an artist's page and the Albums and Artists
+  pages) plays only its own context in the engine's albums mode, and never changes
+  the saved switch or kind; every other context is sent with them
+  (`PlayerService::saved_shuffle_mode`, which reads the switch from the settings,
+  since the toggle shows on meanwhile). While it plays, `PlayerState.album-shuffle`
+  is true, the shuffle toggle shows on and is named "Shuffle albums". Turning it off
+  gives shuffle off; on again, the Settings kind. Changing the kind in Settings
+  saves it and leaves the albums playing. A queue saved during album shuffle comes
+  back in it. The OS media controls only see shuffle on.
 - **`PlayerService`** sends `Command`s to the engine. A thread forwards the engine's
   `Event`s to the UI thread. Tests replace the engine with a recorder through the
   `PlayerControl` trait.

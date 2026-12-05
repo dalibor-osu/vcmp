@@ -54,8 +54,8 @@ use crate::playlists::PlaylistKey;
 use crate::saved_queue;
 use crate::selection::{self, Selectable};
 use crate::{
-    AppWindow, Collection, LaterRow, PlayState, PlayerProblem, PlayerState, QueueAt, QueueRow,
-    QueueSource, Repeat, ScrobbleMark, Shuffle, ShuffleKind, SleepTimer,
+    AlbumShuffle, AppWindow, Collection, LaterRow, PlayState, PlayerProblem, PlayerState, QueueAt,
+    QueueRow, QueueSource, Repeat, ScrobbleMark, Shuffle, ShuffleKind, SleepTimer,
 };
 
 pub const SETTING_VOLUME: &str = "playback.volume";
@@ -400,6 +400,14 @@ impl PlayerService {
             move |kind| {
                 if let Some(service) = weak.upgrade() {
                     service.set_shuffle_kind(kind);
+                }
+            }
+        });
+        state.on_shuffle_albums({
+            let weak = weak.clone();
+            move |from| {
+                if let Some(service) = weak.upgrade() {
+                    service.shuffle_albums(from);
                 }
             }
         });
@@ -805,6 +813,35 @@ impl PlayerService {
             start,
             shuffle,
         );
+    }
+
+    /// Plays albums in random order, each album's tracks in disc and track order:
+    /// the open artist's own albums, the albums the Albums page shows, or the own
+    /// albums of the artists the Artists page shows. Only this context plays in album
+    /// shuffle; the saved shuffle switch and kind stay as they are.
+    pub fn shuffle_albums(&self, from: AlbumShuffle) {
+        let (tracks, origin) = match from {
+            AlbumShuffle::Artist => {
+                let Some(artist) = self.view.shown_artist() else {
+                    return;
+                };
+                let mut tracks = artist.tracks;
+                tracks.truncate(artist.appearances_from);
+                (tracks, Origin::Artist(artist.artist.id))
+            }
+            AlbumShuffle::Albums => (self.view.shown_albums_tracks(), Origin::Albums),
+            AlbumShuffle::Artists => (self.view.shown_artists_album_tracks(), Origin::Artists),
+        };
+        let entries: Vec<QueueEntry> = tracks.iter().filter_map(entry).collect();
+        if entries.is_empty() {
+            return;
+        }
+        self.player.send(Command::PlayContext {
+            entries,
+            origin: Some(origin.key()),
+            start: None,
+            shuffle: Some(ShuffleMode::Albums),
+        });
     }
 
     /// Plays the tracks the search found, from track `start`.
@@ -1225,12 +1262,21 @@ impl PlayerService {
                 .ok()
                 .flatten()
                 .map(|label| label.name),
-            Some(Origin::Search | Origin::Songs | Origin::Favourites) | None => None,
+            Some(
+                Origin::Search
+                | Origin::Songs
+                | Origin::Favourites
+                | Origin::Albums
+                | Origin::Artists,
+            )
+            | None => None,
         };
         let source = match origin {
             Some(Origin::Search) => QueueSource::Search,
             Some(Origin::Songs) => QueueSource::Songs,
             Some(Origin::Favourites) => QueueSource::Favourites,
+            Some(Origin::Albums) => QueueSource::Albums,
+            Some(Origin::Artists) => QueueSource::Artists,
             _ => QueueSource::Named,
         };
         (name.unwrap_or_default().into(), source)
@@ -1537,6 +1583,7 @@ impl PlayerService {
             entries,
             origin: origin.map(|origin| origin.key()),
             start: if shuffle { None } else { start },
+            shuffle: Some(self.saved_shuffle_mode()),
         });
     }
 
@@ -1595,6 +1642,7 @@ impl PlayerService {
                 } else {
                     Shuffle::On
                 });
+                state.set_album_shuffle(queue.shuffle == ShuffleMode::Albums);
                 state.set_repeat(match queue.repeat {
                     RepeatMode::Off => Repeat::Off,
                     RepeatMode::All => Repeat::All,
@@ -2119,6 +2167,20 @@ impl PlayerService {
         self.update_media();
     }
 
+    /// The mode a context plays in unless "Shuffle albums" started it: the saved
+    /// shuffle switch and the kind chosen in Settings. While albums are shuffled the
+    /// toggle shows on, so the switch is read from the settings, not the toggle.
+    fn saved_shuffle_mode(&self) -> ShuffleMode {
+        let on = self.setting(SETTING_SHUFFLE).as_deref() == Some("on");
+        let kind = self
+            .window
+            .upgrade()
+            .map_or(ShuffleKind::FewerRepeats, |window| {
+                window.global::<PlayerState>().get_shuffle_kind()
+            });
+        shuffle_mode(if on { Shuffle::On } else { Shuffle::Off }, kind)
+    }
+
     fn set_shuffle(&self, shuffle: Shuffle) {
         let Some(window) = self.window.upgrade() else {
             return;
@@ -2141,7 +2203,8 @@ impl PlayerService {
         };
         let state = window.global::<PlayerState>();
         state.set_shuffle_kind(kind);
-        if state.get_shuffle() == Shuffle::On {
+        // Album shuffle keeps playing; the kind applies from the next context.
+        if state.get_shuffle() == Shuffle::On && !state.get_album_shuffle() {
             self.player
                 .send(Command::SetShuffle(shuffle_mode(Shuffle::On, kind)));
         }

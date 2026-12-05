@@ -9,7 +9,7 @@ import { LastfmImportRow, LastfmLoveRow, LastfmRow } from "lastfm-settings.slint
 import { DiscordRow, LyricsOnlineRow, MotionRow, ZoomRow } from "setting-rows.slint";
 import { AccentRow, ThemeFilesRow, ThemeRow, Themes } from "themes.slint";
 import { LastfmState, LastfmStatus } from "lastfm-state.slint";
-import { PlayerState, QueueAt, ShuffleKind } from "player-state.slint";
+import { AlbumShuffle, PlayerState, QueueAt, ShuffleKind } from "player-state.slint";
 import { AlbumGrid, AlbumTile, CardGrid } from "album-grid.slint";
 import { AlbumDetail, AlbumView, TrackList, TrackRow } from "album-page.slint";
 import { ArtistDetail, ArtistView } from "artist-page.slint";
@@ -624,6 +624,16 @@ export component AlbumsPage inherits Rectangle {
                 horizontal-stretch: 1;
             }
 
+            // The albums shown, in random order, each played through.
+            if root.albums.length > 0: Button {
+                text: @tr("Shuffle albums");
+                label: @tr("Shuffle the albums shown");
+                horizontal-stretch: 0;
+                clicked => {
+                    PlayerState.shuffle-albums(AlbumShuffle.albums);
+                }
+            }
+
             if Labels.all.length > 0: LabelFilter {
                 page: LabelFilterPage.albums;
             }
@@ -804,6 +814,17 @@ export component ArtistsPage inherits Rectangle {
                 font-weight: Theme.weight-strong;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
+            }
+
+            // The own albums of the artists shown, in random order, each played
+            // through.
+            if root.artists.length > 0: Button {
+                text: @tr("Shuffle albums");
+                label: @tr("Shuffle the albums of the artists shown");
+                horizontal-stretch: 0;
+                clicked => {
+                    PlayerState.shuffle-albums(AlbumShuffle.artists);
+                }
             }
 
             filter-field := SearchField {

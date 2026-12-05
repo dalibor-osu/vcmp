@@ -68,6 +68,7 @@ enum Shuffle {
     Off,
     True,
     LessRepeats,
+    Albums,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -96,6 +97,7 @@ pub fn encode(snapshot: &PlaybackSnapshot) -> String {
             ShuffleMode::Off => Shuffle::Off,
             ShuffleMode::True => Shuffle::True,
             ShuffleMode::LessRepeats => Shuffle::LessRepeats,
+            ShuffleMode::Albums => Shuffle::Albums,
         },
         repeat: match queue.repeat {
             RepeatMode::Off => Repeat::Off,
@@ -150,6 +152,7 @@ pub fn decode(text: &str) -> Result<PlaybackSnapshot, String> {
                 Shuffle::Off => ShuffleMode::Off,
                 Shuffle::True => ShuffleMode::True,
                 Shuffle::LessRepeats => ShuffleMode::LessRepeats,
+                Shuffle::Albums => ShuffleMode::Albums,
             },
             repeat: match saved.repeat {
                 Repeat::Off => RepeatMode::Off,
@@ -249,7 +252,13 @@ mod tests {
             },
             position: Duration::from_millis(83_250),
         };
-        assert_eq!(decode(&encode(&snapshot)), Ok(snapshot));
+        assert_eq!(decode(&encode(&snapshot)), Ok(snapshot.clone()));
+
+        // Album shuffle is kept too.
+        let mut albums = snapshot;
+        albums.queue.shuffle = ShuffleMode::Albums;
+        assert!(encode(&albums).contains("\"shuffle\":\"albums\""));
+        assert_eq!(decode(&encode(&albums)), Ok(albums));
     }
 
     #[test]

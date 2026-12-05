@@ -12,6 +12,11 @@ export enum ShuffleKind { true-random, fewer-repeats }
 
 export enum Repeat { off, all, one }
 
+// Where "Shuffle albums" was chosen: the open artist's page (their own albums), the
+// Albums page (the albums its grid shows) or the Artists page (the own albums of the
+// artists its grid shows).
+export enum AlbumShuffle { artist, albums, artists }
+
 // The sleep timer: off, stopping after the current track, or counting down
 // `sleep-minutes` before it stops after the track playing then.
 export enum SleepTimer { off, end-of-track, timed }
@@ -25,8 +30,9 @@ export enum PlayerProblem { none, no-output, track-failed, tags-not-written, eng
 export enum ScrobbleMark { none, counting, scrobbled }
 
 // What the queue's context is: an album or artist (named in `queue-origin`), the
-// tracks a search found, every song, or the favourites.
-export enum QueueSource { named, search, songs, favourites }
+// tracks a search found, every song, the favourites, or the albums or artists'
+// albums shuffled from the Albums or Artists page.
+export enum QueueSource { named, search, songs, favourites, albums, artists }
 
 // What covers the pages above the player bar: nothing, the now playing view or the
 // lyrics view, one at a time.
@@ -142,6 +148,9 @@ export global PlayerState {
     in property <bool> muted;
     in property <Shuffle> shuffle;
     in property <ShuffleKind> shuffle-kind: ShuffleKind.fewer-repeats;
+    // The context plays its albums in random order ("Shuffle albums"); `shuffle` is
+    // on meanwhile.
+    in property <bool> album-shuffle;
     in property <Repeat> repeat;
     in property <SleepTimer> sleep-timer;
     // Minutes left while the timer counts down, rounded up.
@@ -184,6 +193,8 @@ export global PlayerState {
     callback toggle-mute();
     callback set-shuffle(Shuffle);
     callback set-shuffle-kind(ShuffleKind);
+    // Plays albums in random order, each album's tracks in their order.
+    callback shuffle-albums(AlbumShuffle);
     callback set-repeat(Repeat);
     // Minutes to count down, -1 to stop after the current track, 0 to turn it off.
     callback set-sleep-timer(int);

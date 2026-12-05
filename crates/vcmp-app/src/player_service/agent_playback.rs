@@ -168,6 +168,7 @@ impl PlayerService {
             entries,
             origin: Some(origin(&play.context)),
             start: play.start,
+            shuffle: Some(self.saved_shuffle_mode()),
         });
         Ok(())
     }
@@ -356,6 +357,7 @@ impl PlayerService {
                 ShuffleKind::FewerRepeats => vcmp_mcp::ShuffleKind::FewerRepeats,
                 ShuffleKind::TrueRandom => vcmp_mcp::ShuffleKind::TrueRandom,
             },
+            album_shuffle: state.get_album_shuffle(),
             repeat: match state.get_repeat() {
                 Repeat::Off => vcmp_mcp::Repeat::Off,
                 Repeat::All => vcmp_mcp::Repeat::All,
@@ -432,6 +434,6 @@ fn context(origin: &str) -> Option<Context> {
         Origin::Folder(path) => Context::Folder(path),
         Origin::Search => Context::Search,
         Origin::Songs => Context::Songs,
-        Origin::Favourites => return None,
+        Origin::Favourites | Origin::Albums | Origin::Artists => return None,
     })
 }

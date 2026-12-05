@@ -1342,6 +1342,7 @@ fn now_playing_names_the_tracks_and_what_they_play_from() {
         muted: false,
         shuffle: true,
         shuffle_kind: ShuffleKind::FewerRepeats,
+        album_shuffle: false,
         repeat: Repeat::All,
         output: OutputDevices {
             devices: Vec::new(),
@@ -1377,6 +1378,7 @@ fn now_playing_names_the_tracks_and_what_they_play_from() {
     assert_eq!(now["volume_percent"], 50);
     assert_eq!(now["shuffle"], true);
     assert_eq!(now["shuffle_kind"], "fewer_repeats");
+    assert_eq!(now["album_shuffle"], false);
     assert_eq!(now["repeat"], "all");
     assert_eq!(now["output_device"], Value::Null);
     assert_eq!(
@@ -1426,6 +1428,7 @@ fn a_repeating_context_is_listed_once() {
         muted: false,
         shuffle: shuffle_kind == ShuffleKind::TrueRandom,
         shuffle_kind,
+        album_shuffle: false,
         repeat,
         output: OutputDevices::default(),
         sleep_timer: SleepTimer::Off,
@@ -1457,6 +1460,14 @@ fn a_repeating_context_is_listed_once() {
     let off = now(status(Repeat::Off, ShuffleKind::FewerRepeats, 0));
     assert_eq!(off["upcoming"], json!([]));
     assert_eq!(off["repeats"], false);
+
+    // Album shuffle ends with its cycle, whatever kind Settings holds.
+    let albums = now(Status {
+        album_shuffle: true,
+        ..status(Repeat::Off, ShuffleKind::TrueRandom, 0)
+    });
+    assert_eq!(albums["album_shuffle"], true);
+    assert_eq!(albums["repeats"], false);
 }
 
 #[test]

@@ -550,6 +550,8 @@ export component QueuePanel inherits Rectangle {
                                     text: PlayerState.queue-source == QueueSource.search ? @tr("Next from your search")
                                         : PlayerState.queue-source == QueueSource.songs ? @tr("Next from all songs")
                                         : PlayerState.queue-source == QueueSource.favourites ? @tr("Next from {}", Favourites.name)
+                                        : PlayerState.queue-source == QueueSource.albums ? @tr("Next from shuffled albums")
+                                        : PlayerState.queue-source == QueueSource.artists ? @tr("Next from shuffled artists' albums")
                                         : PlayerState.queue-origin != "" ? @tr("Next from {}", PlayerState.queue-origin) : @tr("Next up");
                                     height: Theme.target-height;
                                     vertical-alignment: bottom;

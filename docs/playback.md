@@ -299,13 +299,31 @@ How it works:
 - **Speed.** While no group is that large, any track differing in both keys is optimal
   and is drawn directly. Ordering 20 000 tracks takes about 10 ms.
 
+**Albums** (issue #122, `docs/specs/2026-12-05-album-shuffle.md`). Each cycle plays
+every album of the context once: the albums in a plain random order, each album's
+tracks in the order the context lists them. The album is the entry's album key, the
+library's album id; an entry without one is an album of its own.
+
+- **Order inside an album.** The engine has no track numbers, so the app lists each
+  context album by album, in disc and track order. An album's tracks stay together
+  in a cycle even if the context scatters them.
+- **Cycles.** Repeat All starts a new permutation of the albums, so the album that
+  ended a cycle can also start the next one. Repeat off stops after the cycle.
+- **Starting from a track** (`start`): the rest of that album, then the other albums.
+- **One context only.** The app starts it with `Command::PlayContext`'s `shuffle`
+  (`Some(ShuffleMode::Albums)`), which sets the mode without reordering the context
+  it replaces, and sends the saved switch and kind with every other context. It is
+  not one of the Settings kinds.
+
 **Turning shuffle on or off.**
 
 - **Turned off:** play continues in context order after the current track.
 - **Less repeats turned on:** a new cycle of every track except the current one starts.
+- **Albums turned on:** the rest of the current album, then the other albums.
 
 **Tests.** `shuffle::tests` checks these guarantees exhaustively against brute force, for
-every grouping of up to 6 tracks.
+every grouping of up to 6 tracks. `queue::tests` checks that album shuffle keeps every
+album whole and in order in each cycle, and that the album order varies.
 
 ## Saving the queue across restarts
 
@@ -315,7 +333,9 @@ paused.
 - **Saving.** `Player::snapshot()` returns a `PlaybackSnapshot`: the context, order,
   history, Up next, Later, the true-shuffle pass start, shuffle and repeat modes, and
   the position. It is plain data. The saved JSON is version 2 since Later; version 1
-  still loads, with Later empty.
+  still loads, with Later empty. Album shuffle is saved as `albums`, so it comes back
+  with its context; a build from before album shuffle can't read such a queue and
+  starts empty.
   The app stores it as versioned JSON in the library's settings
   (`crates/vcmp-app/src/saved_queue.rs`) whenever a track starts and on exit.
 - **Restoring.** `Command::Restore(snapshot)` loads it paused at the saved position.

@@ -491,6 +491,42 @@ impl LibraryView {
         })
     }
 
+    /// Every track of the albums the Albums page shows, album by album in disc and
+    /// track order, for "Shuffle albums".
+    pub fn shown_albums_tracks(&self) -> Vec<Track> {
+        let albums = self.browser.album_ids();
+        self.tracks_of(|album| albums.contains(&album))
+    }
+
+    /// Every track of the own albums of the artists the Artists page shows, album by
+    /// album in disc and track order, for "Shuffle albums".
+    pub fn shown_artists_album_tracks(&self) -> Vec<Track> {
+        let artists: HashSet<ArtistId> = self.artists.borrow().iter().map(|a| a.id).collect();
+        let albums: HashSet<AlbumId> = self
+            .all_albums
+            .borrow()
+            .iter()
+            .filter(|album| album.artist_id.is_some_and(|id| artists.contains(&id)))
+            .map(|album| album.id)
+            .collect();
+        self.tracks_of(|album| albums.contains(&album))
+    }
+
+    /// The library's tracks whose album `keep` accepts, in the library's order:
+    /// album by album, each in disc and track order.
+    fn tracks_of(&self, keep: impl Fn(AlbumId) -> bool) -> Vec<Track> {
+        match self.library.tracks() {
+            Ok(tracks) => tracks
+                .into_iter()
+                .filter(|track| track.album_id.is_some_and(&keep))
+                .collect(),
+            Err(error) => {
+                log::error!("could not read the tracks: {error}");
+                Vec::new()
+            }
+        }
+    }
+
     /// Opens an album on the Albums page by its id, as the player bar does.
     pub fn open_album_by_id(&self, id: AlbumId) {
         match self.library.album(id) {

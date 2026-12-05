@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { Button, IconButton, ScrollArea, SectionHeading, TextLink } from "components.slint";
 import { Glyph } from "icons.slint";
-import { Collection, CollectionKind, PlayerState, QueueAt } from "player-state.slint";
+import { AlbumShuffle, Collection, CollectionKind, PlayerState, QueueAt } from "player-state.slint";
 import { Favourites } from "favourites.slint";
 import { Confirmation } from "confirmation.slint";
 import { AlbumTile, CardGrid } from "album-grid.slint";
@@ -241,6 +241,15 @@ export component ArtistView {
                                 label: @tr("Shuffle {}", root.artist.name);
                                 clicked => {
                                     root.play(true);
+                                }
+                            }
+
+                            // Their own albums in random order, each played through.
+                            if root.artist.album-count > 0: Button {
+                                text: @tr("Shuffle albums");
+                                label: @tr("Shuffle the albums of {}", root.artist.name);
+                                clicked => {
+                                    PlayerState.shuffle-albums(AlbumShuffle.artist);
                                 }
                             }
 

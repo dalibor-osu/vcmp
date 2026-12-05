@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
-use vcmp_library::Album;
+use vcmp_library::{Album, AlbumId};
 
 use crate::{AlbumTile, AppWindow, ArtworkState};
 
@@ -257,6 +257,11 @@ impl AlbumBrowser {
 
     pub fn album_count(&self) -> usize {
         self.albums.borrow().len()
+    }
+
+    /// The albums the grid shows.
+    pub fn album_ids(&self) -> HashSet<AlbumId> {
+        self.albums.borrow().iter().map(|album| album.id).collect()
     }
 
     /// Shows a new album list, for example after a scan.
