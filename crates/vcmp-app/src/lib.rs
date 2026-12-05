@@ -4,6 +4,7 @@
 pub mod agents;
 pub mod albums;
 pub mod artist_photos;
+pub mod confirm;
 pub mod cover_fetch;
 pub mod days;
 pub mod favourites;

@@ -101,6 +101,24 @@ impl FolderBrowser {
         self.files.borrow().clone()
     }
 
+    /// Every track under the folder at row `index` of the list shown, subfolders
+    /// included, in the order the browser lists them: each subfolder in turn, then
+    /// the folder's own files. With the folder's path, for the queue's origin.
+    pub fn tracks_under(&self, index: usize) -> Option<(PathBuf, Vec<Track>)> {
+        let folder = self.subfolders.borrow().get(index).cloned()?;
+        let tracks = self.tracks.borrow();
+        let mut under: Vec<(ListingKey, Track)> = tracks
+            .iter()
+            .flatten()
+            .filter_map(|track| {
+                let inside = track.path.strip_prefix(&folder).ok()?;
+                Some((listing_key(inside), track.clone()))
+            })
+            .collect();
+        under.sort_by(|a, b| a.0.cmp(&b.0));
+        Some((folder, under.into_iter().map(|(_, track)| track).collect()))
+    }
+
     /// The folder shown, if it is not the list of music folders.
     pub fn folder(&self) -> Option<PathBuf> {
         self.path.borrow().last().cloned()
@@ -188,6 +206,24 @@ fn contents(folder: &Path, tracks: &[Track]) -> (Vec<FolderRow>, Vec<PathBuf>, V
         .collect();
     let paths = subfolders.into_keys().map(|(_, path)| path).collect();
     (rows, paths, files)
+}
+
+/// Where a file inside a folder comes in the browser's listing, as a key to sort
+/// by: folder by folder down its path, subfolders before files (the flag), each by
+/// name with case ignored, then as written, as `contents` lists them.
+type ListingKey = Vec<(bool, String, String)>;
+
+fn listing_key(inside: &Path) -> ListingKey {
+    let parts: Vec<String> = inside
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let last = parts.len().saturating_sub(1);
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(at, part)| (at == last, part.to_lowercase(), part))
+        .collect()
 }
 
 /// A file shows its file name first, since the browser is where badly tagged files

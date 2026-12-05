@@ -22,7 +22,7 @@ DESIGN.md).
 | `ui/themes.slint` | `Themes` global, `ThemeWords`, and `ThemeRow`, `AccentRow`, `ThemeFilesRow` (Settings' rows) with `ThemeRows` (the wizard's theme and accent): the theme tiles, the accent dots and the theme file buttons, notes and contrast warning (see "Themes") |
 | `ui/settings-nav.slint` | `SettingsSection`, `SettingEntry` and the `SettingsNav` global: the section Settings shows, its search's query and results, and `open` for links into a section (see "Settings") |
 | `src/settings_nav.rs` | Settings' search (every typed word in a block's title, section name or keywords) and `open`, which shows Settings on a section from the wizard or the photo picker |
-| `ui/confirmation.slint` | `Confirmation` global and `ConfirmDialog`: the "are you sure?" before deleting a playlist, a label or the agents' backups |
+| `ui/confirmation.slint` | `Confirmation` global and `ConfirmDialog`: the "are you sure?" before deleting a playlist, a label or the agents' backups, and before queuing or liking more than 500 tracks at once (see "Collection menus") |
 | `ui/icons.slint` | The `Glyph` names, the `IconArt` global and `Icon` |
 | `ui/pages.slint` | `SearchPage`, `AlbumsPage`, `ArtistsPage`, `PlaylistsPage`, `SongsPage`, `FoldersPage`, `SettingsPage` (its sections, list and search, the list of entries the search reads, and its last section, About, with the `AboutSlint` badge) |
 | `ui/album-grid.slint` | `AlbumGrid` (cards created only for the rows in view; round for artists, track counts for playlists), `AlbumCard`, and `CardGrid` for a few cards inside a page |
@@ -96,7 +96,7 @@ DESIGN.md).
 | Every wrapped text sets `min-height: self.preferred-height` (or its height outright). Slint 1.18.1 measures an element an `if` creates at its single-line width, so a wrapped text there lost its last lines ([slint-ui/slint#13655](https://github.com/slint-ui/slint/issues/13655), fixed after 1.18.1); a text's own preferred height follows its real width. Drop the rule once Slint is past the fix | `tests/ui_invariants.rs` |
 | Clicking, keyboard-only use, theme choice and reduced motion (the user's choice against the system's) behave as designed; nothing leaves a 780 px wide window | `tests/ui_behaviour.rs` |
 | No std-widgets `ScrollView`: every scrolling part is a `ScrollArea`, which draws no scroll bar; the queue and Settings show none, and the queue's rows and Clear end inside the panel | `tests/ui_invariants.rs`, `tests/player.rs` |
-| Every track or album menu (one with Play next or Add to playlist) has the favourites entry | `tests/ui_invariants.rs` |
+| Every track or collection menu (one with Play next or Add to playlist) has the favourites entry | `tests/ui_invariants.rs` |
 | Every block of Settings has one entry in the list its search reads, and every entry one block | `tests/ui_invariants.rs` |
 | Each section of Settings shows its own rows; the search shows what it finds across sections; a narrow page has the sections' dropdown; the wizard's link opens AI agents | `tests/settings.rs` |
 
@@ -309,6 +309,46 @@ context ([playback.md](playback.md#queue)), in the album page's order
 do. With Up next empty the first two give the same queue. Below them come the
 labels for every track (see [Labels](#labels)).
 
+## Collection menus
+
+Every collection has a menu for all of its tracks (issue #121, the
+[spec](specs/2026-12-05-collection-queue-actions.md)): Play next, Add to queue and
+Add to end of queue, then the favourites entry, at the top of the menu.
+
+| Where | Opens with | Tracks, in this order |
+|---|---|---|
+| Album cards (Albums, an artist's albums, Search) | Right click; Menu key or Shift+F10 on the current card | The album's, as its page lists them; labels follow (see "Album grid") |
+| The album page's More menu | The three dots beside Shuffle | The same |
+| Artist cards (Artists, Search) and the artist page's More menu | As album cards; the three dots on the page | Everything by the artist, as Play plays it: their albums' tracks, then "Appears on" |
+| Playlist cards (Playlists with Favourites, Search) and the playlist page's More menu | As album cards; the three dots | The entries in playlist order; Favourites newest first |
+| Label rows on the Labels page and the label page's More menu | Right click; Menu key or Shift+F10 on the row; the three dots | The label page's order |
+| Folder rows on the Folders page, the music folders at the top included | Right click; Menu key or Shift+F10 on the current folder | Every track under it: each subfolder in turn, then the folder's own files, each by name as the browser lists them |
+
+- **One path.** Cards and rows name a `Collection` (a kind and the library id, the
+  folder's row, or -1 on the collection's own page) to `PlayerState.queue-collection`
+  and `Favourites.prepare-collection` / `toggle-collection`.
+  `LibraryView::collection_tracks` (`src/library_view/collections.rs`) reads the
+  tracks by id, so a card works while another page is open; a folder's come from
+  the tracks the folder browser holds (`FolderBrowser::tracks_under`). The album
+  card and page queue through their own `queue-album`, and like through the
+  collection callbacks too.
+- Files that are gone are left out of the queue; the favourites entry acts on every
+  track, as an album's does. A label with no tracks, a music folder that is not
+  connected, and a page without tracks show no entries.
+- Add to end of queue gives the Later entries the key Play gives that page:
+  `artist:<id>`, `playlist:<id>`, `favourites`, `label:<id>`, `folder:<path>`.
+- **Asking first.** Any queue action that would add more than 500 tracks
+  (`confirm::BIG_CHANGE`) asks in the confirmation dialog, naming how many: these
+  menus, album cards, and selections in track lists and the Songs table. The
+  favourites entry of a collection menu asks before liking or unliking more than
+  500, and on the Favourites playlist (card or page), where it reads Remove from
+  Favourites, it always asks. Rust asks (`src/confirm.rs`) through
+  `Confirmation.ask-queue`, `ask-favourites` and `ask-clear-favourites`, so the
+  words stay in `@tr()`, and learns the answer from `Confirmation.answered`. The
+  question opens before the action returns, so the menu that led there checks
+  `Confirmation.open` straight after it and takes the focus back when `answers`
+  goes up. Agents' queue tools never ask.
+
 Covers are uploaded as RGBA. With RGB images the GPU renderer converts every cover
 on every frame, which doubled the grid's render time.
 
@@ -412,7 +452,8 @@ the new view in too.
   without one the cover of their newest album; pictures load in the background like
   album covers (`CoverGrid`).
 - **An artist's page** (`ArtistView`) shows their picture, name and counts, Play,
-  Shuffle and the More menu (the photo's actions), their albums as a small grid (`CardGrid`, one tab stop with arrow
+  Shuffle and the More menu (everything by them into the queue or the favourites,
+  see "Collection menus", then the photo's actions), their albums as a small grid (`CardGrid`, one tab stop with arrow
   keys), and "Appears on": tracks credited to them on other artists' albums or on
   no album, each with its album name.
   - Play and Shuffle play their albums' tracks, then the appearances, as one
@@ -1433,10 +1474,11 @@ owned by `LibraryView`) answers the `Favourites` global.
   section's minimum. The Songs table, the queue and the now playing and lyrics
   views have no hearts.
 - **Menus.** Every track menu (track lists, the songs table, the queue, the now
-  playing "…" menu) and every album menu (album cards, the album page's More menu)
-  has "Add to Favourites", or "Remove from Favourites" when every track it acts on
-  is liked; adding likes the rest and keeps the others' times. Menus for several
-  tracks ask just before they open (`prepare-favourites`, `Favourites.prepare-album`),
+  playing "…" menu) and every collection menu (album, artist, playlist and label
+  cards, rows and pages, folder rows; see "Collection menus") has "Add to
+  Favourites", or "Remove from Favourites" when every track it acts on is liked;
+  adding likes the rest and keeps the others' times. Menus for several tracks ask
+  just before they open (`prepare-favourites`, `Favourites.prepare-collection`),
   like labels; the queue and now playing read the row's or the bar's flag.
 - **The Favourites playlist** is the playlist page in a read-only mode
   (`PlaylistDetail.favourites`): a drawn heart for a picture (`FavouritesPicture`,

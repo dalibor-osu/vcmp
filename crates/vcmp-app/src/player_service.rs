@@ -45,6 +45,7 @@ pub use agent_playback::AppPlayback;
 pub use lyrics::{LyricsReader, LyricsSearch, SETTING_LYRICS_ONLINE, ThreadReader};
 
 use crate::albums::initial;
+use crate::confirm;
 use crate::favourites;
 use crate::library_view::{LibraryView, format_duration};
 use crate::moving_pictures::{self, Picture};
@@ -53,8 +54,8 @@ use crate::playlists::PlaylistKey;
 use crate::saved_queue;
 use crate::selection::{self, Selectable};
 use crate::{
-    AppWindow, LaterRow, PlayState, PlayerProblem, PlayerState, QueueAt, QueueRow, QueueSource,
-    Repeat, ScrobbleMark, Shuffle, ShuffleKind, SleepTimer,
+    AppWindow, Collection, LaterRow, PlayState, PlayerProblem, PlayerState, QueueAt, QueueRow,
+    QueueSource, Repeat, ScrobbleMark, Shuffle, ShuffleKind, SleepTimer,
 };
 
 pub const SETTING_VOLUME: &str = "playback.volume";
@@ -488,6 +489,14 @@ impl PlayerService {
             move |album, at| {
                 if let Some(service) = weak.upgrade() {
                     service.queue_album(AlbumId(i64::from(album)), at);
+                }
+            }
+        });
+        state.on_queue_collection({
+            let weak = weak.clone();
+            move |collection, at| {
+                if let Some(service) = weak.upgrade() {
+                    service.queue_collection(&collection, at);
                 }
             }
         });
@@ -934,15 +943,47 @@ impl PlayerService {
 
     /// Puts tracks at the front of Up next, at its end, or into the Later list with
     /// `origin`, the key of where they were chosen; Up next keeps no origin.
+    /// More than [`confirm::BIG_CHANGE`] tracks ask first.
     fn send_to_queue(&self, entries: Vec<QueueEntry>, at: QueueAt, origin: Option<String>) {
         if entries.is_empty() {
             return;
         }
-        self.player.send(match at {
+        let count = entries.len();
+        let command = match at {
             QueueAt::Next => Command::PlayNext(entries),
             QueueAt::End => Command::AddToQueue(entries),
             QueueAt::Last => Command::AddToEnd { entries, origin },
-        });
+        };
+        match self.window.upgrade() {
+            Some(window) if count > confirm::BIG_CHANGE => {
+                let count = i32::try_from(count).unwrap_or(i32::MAX);
+                confirm::ask(
+                    &window,
+                    |ask| ask.invoke_ask_queue(count, at),
+                    move || {
+                        if let Some(service) = SERVICE.with(|current| current.borrow().upgrade()) {
+                            service.player.send(command);
+                        }
+                    },
+                );
+            }
+            _ => self.player.send(command),
+        }
+    }
+
+    /// Queues every track of a collection in its page's order, from a menu for the
+    /// collection as a whole; tracks whose file is gone are left out.
+    pub fn queue_collection(&self, collection: &Collection, at: QueueAt) {
+        let Some(found) = self.view.collection_tracks(collection) else {
+            return;
+        };
+        let entries: Vec<QueueEntry> = found
+            .tracks
+            .iter()
+            .filter(|track| track.available)
+            .filter_map(entry)
+            .collect();
+        self.send_to_queue(entries, at, Some(found.origin.key()));
     }
 
     /// Plays every song in the Songs page's order, from song `start`.
